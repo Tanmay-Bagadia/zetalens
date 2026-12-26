@@ -1,0 +1,128 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { computeOpMedians } from '../engine/analytics';
+import {
+  DEFAULT_PREFERENCES,
+  type AttemptRecord,
+  type PreferencesMap,
+  type SessionRecord,
+} from '../engine/types';
+import {
+  deleteSessionById,
+  loadAllData,
+  mergeImportedData,
+  replaceAllData,
+  saveSessionWithAttempts,
+  setPreference,
+} from '../storage/db';
+
+export function useStore() {
+  const [ready, setReady] = useState(false);
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [attempts, setAttempts] = useState<AttemptRecord[]>([]);
+  const [preferences, setPreferences] = useState<PreferencesMap>(DEFAULT_PREFERENCES);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const data = await loadAllData();
+      setSessions(data.sessions);
+      setAttempts(data.attempts);
+      setPreferences(data.preferences);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to open local database.');
+    } finally {
+      setReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const opMedians = useMemo(() => computeOpMedians(attempts), [attempts]);
+
+  const persistSession = useCallback(
+    async (session: SessionRecord, sessionAttempts: readonly AttemptRecord[]) => {
+      setSessions((prev) => [session, ...prev.filter((s) => s.id !== session.id)].sort((a, b) => b.startedAt - a.startedAt));
+      setAttempts((prev) => [...prev, ...sessionAttempts]);
+      try {
+        await saveSessionWithAttempts(session, sessionAttempts);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not save session to IndexedDB.');
+      }
+    },
+    [],
+  );
+
+  const removeSession = useCallback(async (sessionId: string) => {
+    setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    setAttempts((prev) => prev.filter((a) => a.sessionId !== sessionId));
+    await deleteSessionById(sessionId);
+  }, []);
+
+  const updatePref = useCallback(
+    async <K extends keyof PreferencesMap>(key: K, value: PreferencesMap[K]) => {
+      setPreferences((prev) => ({ ...prev, [key]: value }));
+      try {
+        await setPreference(key, value);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not save preference.');
+      }
+    },
+    [],
+  );
+
+  const toggleStarredMethod = useCallback(
+    async (patternKey: string, methodId: string) => {
+      let nextMap: Record<string, string> = {};
+      setPreferences((prev) => {
+        const copy = { ...prev.starredMethods };
+        if (copy[patternKey] === methodId) {
+          delete copy[patternKey];
+        } else {
+          copy[patternKey] = methodId;
+        }
+        nextMap = copy;
+        return { ...prev, starredMethods: copy };
+      });
+      await setPreference('starredMethods', nextMap);
+    },
+    [],
+  );
+
+  const importData = useCallback(
+    async (
+      payload: {
+        sessions: readonly SessionRecord[];
+        attempts: readonly AttemptRecord[];
+        preferences?: Partial<PreferencesMap>;
+      },
+      mode: 'merge' | 'replace',
+    ) => {
+      if (mode === 'replace') {
+        await replaceAllData(payload);
+      } else {
+        await mergeImportedData(payload);
+      }
+      await reload();
+    },
+    [reload],
+  );
+
+  return {
+    ready,
+    sessions,
+    attempts,
+    preferences,
+    opMedians,
+    error,
+    setError,
+    persistSession,
+    removeSession,
+    updatePref,
+    toggleStarredMethod,
+    importData,
+    reload,
+  };
+}
