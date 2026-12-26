@@ -1,0 +1,297 @@
+import { useMemo, useRef, useState } from 'react';
+import type { AttemptRecord, GameMode, PatternTag, PreferencesMap, SessionRecord } from '../engine/types';
+import {
+  buildBackupJson,
+  buildSessionMarkdown,
+  formatModeLabel,
+  parseBackupJson,
+  triggerFileDownload,
+} from '../storage/exportImport';
+import { DownloadIcon, TrashIcon, UploadIcon } from '../components/Icons';
+import { SessionReport } from '../components/SessionReport';
+import { Sparkline, type SparkPoint } from '../components/Sparkline';
+
+interface HistoryViewProps {
+  sessions: readonly SessionRecord[];
+  attempts: readonly AttemptRecord[];
+  preferences: PreferencesMap;
+  onDeleteSession: (id: string) => void;
+  onImport: (
+    payload: {
+      sessions: readonly SessionRecord[];
+      attempts: readonly AttemptRecord[];
+      preferences?: Partial<PreferencesMap>;
+    },
+    mode: 'merge' | 'replace',
+  ) => Promise<void>;
+  onSeedDemo?: () => Promise<void>;
+  onToggleStar: (patternKey: string, methodId: string) => void;
+  onDrillPattern: (tag: PatternTag) => void;
+}
+
+export function HistoryView({
+  sessions,
+  attempts,
+  preferences,
+  onDeleteSession,
+  onImport,
+  onSeedDemo,
+  onToggleStar,
+  onDrillPattern,
+}: HistoryViewProps) {
+  const [modeFilter, setModeFilter] = useState<'all' | GameMode>('all');
+  const [series, setSeries] = useState<'score' | 'median'>('score');
+  const [viewingId, setViewingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const filtered = useMemo(
+    () => (modeFilter === 'all' ? sessions : sessions.filter((s) => s.config.mode === modeFilter)),
+    [sessions, modeFilter],
+  );
+
+  const sparkPoints: SparkPoint[] = useMemo(() => {
+    const chrono = [...filtered].reverse();
+    return chrono.map((s) => {
+      const label = new Date(s.startedAt).toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+      });
+      const val = series === 'score' ? s.netScore : s.medianTotalMs;
+      return {
+        label,
+        value: val,
+        detail: `${formatModeLabel(s.config.mode)}: ${s.netScore} score, ${s.medianTotalMs}ms median`,
+      };
+    });
+  }, [filtered, series]);
+
+  if (viewingId) {
+    const session = sessions.find((s) => s.id === viewingId);
+    if (session) {
+      const sAttempts = attempts
+        .filter((a) => a.sessionId === session.id)
+        .sort((a, b) => a.index - b.index);
+      return (
+        <SessionReport
+          session={session}
+          attempts={sAttempts}
+          historicalAttempts={attempts}
+          starredMethods={preferences.starredMethods}
+          onToggleStar={onToggleStar}
+          onDrillPattern={onDrillPattern}
+          onBack={() => setViewingId(null)}
+        />
+      );
+    }
+  }
+
+  const handleExportJson = () => {
+    const json = buildBackupJson(sessions, attempts, preferences);
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerFileDownload(`zetalens-backup-${stamp}.json`, json, 'application/json');
+    setNotice('Exported JSON backup.');
+  };
+
+  const handleImportFile = async (file: File) => {
+    try {
+      const raw = await file.text();
+      const parsed = parseBackupJson(raw);
+      await onImport(parsed, 'merge');
+      setNotice(`Imported ${parsed.sessions.length} sessions and ${parsed.attempts.length} attempts.`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Import failed.');
+    }
+  };
+
+  return (
+    <main className="page-shell">
+      <div className="page-header">
+        <h1 className="page-title">History</h1>
+        <div className="toolbar-inline">
+          <button type="button" className="btn btn--ghost" onClick={handleExportJson}>
+            <DownloadIcon />
+            <span>Export JSON</span>
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={() => fileRef.current?.click()}>
+            <UploadIcon />
+            <span>Import JSON</span>
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleImportFile(f);
+              e.target.value = '';
+            }}
+          />
+          {onSeedDemo && (
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={async () => {
+                await onSeedDemo();
+                setNotice('Seeded 12 dev demo sessions into IndexedDB.');
+              }}
+            >
+              Seed demo data
+            </button>
+          )}
+        </div>
+      </div>
+
+      {notice && (
+        <div className="notice-bar" role="status">
+          {notice}
+        </div>
+      )}
+
+      <div className="toolbar-inline" style={{ justifyContent: 'space-between', marginBottom: '16px' }}>
+        <div className="pill-row" role="group" aria-label="Mode filter">
+          {([
+            ['all', 'All'],
+            ['classic', 'Classic'],
+            ['quant_sprint', 'Quant Sprint'],
+            ['quant_80_in_8', '80-in-8'],
+            ['adaptive_bandit', 'Adaptive'],
+            ['pattern_drill', 'Drill'],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`pill ${modeFilter === id ? 'pill--active' : ''}`}
+              onClick={() => setModeFilter(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="pill-row" role="group" aria-label="Chart metric">
+          <button
+            type="button"
+            className={`pill ${series === 'score' ? 'pill--active' : ''}`}
+            onClick={() => setSeries('score')}
+          >
+            Score
+          </button>
+          <button
+            type="button"
+            className={`pill ${series === 'median' ? 'pill--active' : ''}`}
+            onClick={() => setSeries('median')}
+          >
+            Median ms
+          </button>
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="empty-state">
+          <p>No saved sessions yet. Complete a run on Play or import a JSON backup.</p>
+        </div>
+      ) : (
+        <>
+          <div className="chart-box" style={{ marginBottom: '28px' }}>
+            <Sparkline
+              points={sparkPoints}
+              unit={series === 'median' ? 'ms' : ''}
+              height={160}
+              colorVar={series === 'score' ? 'var(--good-text)' : 'var(--ink)'}
+            />
+          </div>
+
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Mode</th>
+                  <th className="num">Duration</th>
+                  <th className="num">Score</th>
+                  <th className="num">Median</th>
+                  <th className="num">Think %</th>
+                  <th className="num">Stalls</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((s) => {
+                  const is80 = s.config.mode === 'quant_80_in_8';
+                  const durLabel =
+                    s.config.durationMs === null
+                      ? 'Untimed'
+                      : `${Math.round(s.config.durationMs / 1000)}s`;
+                  const denom = Math.max(1, s.medianThinkMs + s.medianTypeMs);
+                  const thinkPct = Math.round((s.medianThinkMs / denom) * 100);
+                  return (
+                    <tr key={s.id}>
+                      <td className="mono muted" style={{ fontSize: '0.8125rem' }}>
+                        {new Date(s.startedAt).toLocaleDateString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </td>
+                      <td>{formatModeLabel(s.config.mode)}</td>
+                      <td className="num muted">{durLabel}</td>
+                      <td className="num">
+                        {is80
+                          ? `${s.netScore >= 0 ? `+${s.netScore}` : s.netScore} net`
+                          : s.correctCount}
+                      </td>
+                      <td className="num">{s.medianTotalMs}ms</td>
+                      <td className="num muted">{thinkPct}%</td>
+                      <td className={`num ${s.stallCount > 0 ? 'warn-text' : 'muted'}`}>
+                        {s.stallCount}
+                      </td>
+                      <td>
+                        <div className="toolbar-inline" style={{ justifyContent: 'flex-end', gap: '6px' }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => setViewingId(s.id)}
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn--ghost"
+                            onClick={() => {
+                              const sAttempts = attempts
+                                .filter((a) => a.sessionId === s.id)
+                                .sort((a, b) => a.index - b.index);
+                              triggerFileDownload(
+                                `zetalens-${s.config.mode}-${new Date(s.startedAt).toISOString().slice(0, 10)}.md`,
+                                buildSessionMarkdown(s, sAttempts),
+                                'text/markdown;charset=utf-8',
+                              );
+                            }}
+                          >
+                            MD
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label="Delete session"
+                            title="Delete session"
+                            onClick={() => onDeleteSession(s.id)}
+                          >
+                            <TrashIcon />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,598 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { PATTERN_LABELS, DRILLABLE_PATTERNS } from '../engine/classifier';
+import { getMethodsForQuestion } from '../engine/methods/registry';
+import type { SessionState } from '../engine/sessionFsm';
+import type {
+  AttemptRecord,
+  BanditPolicy,
+  ClassicBounds,
+  DrillStyle,
+  GameMode,
+  PatternTag,
+  SessionConfig,
+  SessionRecord,
+} from '../engine/types';
+import { CustomRangesPanel } from '../components/CustomRangesPanel';
+import { ChevronIcon } from '../components/Icons';
+import { SessionReport } from '../components/SessionReport';
+
+interface PlayViewProps {
+  config: SessionConfig;
+  onConfigChange: (next: SessionConfig) => void;
+  sessionState: SessionState;
+  lastReport: { session: SessionRecord; attempts: AttemptRecord[] } | null;
+  historicalAttempts: readonly AttemptRecord[];
+  starredMethods: Record<string, string>;
+  onToggleStar: (patternKey: string, methodId: string) => void;
+  onStart: (override?: SessionConfig) => void;
+  onReset: (override?: SessionConfig) => void;
+  onKeystroke: (value: string, inputKind: 'insert' | 'delete' | 'clear') => void;
+  onSubmit: (raw?: string) => void;
+  onAbort: () => void;
+  onMarkHintUsed: () => void;
+  onReplaySlowest: () => void;
+  onDrillPattern: (tag: PatternTag) => void;
+  onSaveBounds: (bounds: ClassicBounds) => void;
+  onSaveDuration: (sec: number) => void;
+  onSaveChoiceMode: (enabled: boolean) => void;
+  onSaveBanditPolicy: (policy: BanditPolicy) => void;
+}
+
+const DURATION_PRESETS = [30, 60, 120, 180, 300] as const;
+
+function formatClock(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export function PlayView({
+  config,
+  onConfigChange,
+  sessionState,
+  lastReport,
+  historicalAttempts,
+  starredMethods,
+  onToggleStar,
+  onStart,
+  onReset,
+  onKeystroke,
+  onSubmit,
+  onAbort,
+  onMarkHintUsed,
+  onReplaySlowest,
+  onDrillPattern,
+  onSaveBounds,
+  onSaveDuration,
+  onSaveChoiceMode,
+  onSaveBanditPolicy,
+}: PlayViewProps) {
+  const [rangesOpen, setRangesOpen] = useState(false);
+  const [showHint, setShowHint] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const keyKindRef = useRef<'insert' | 'delete' | 'clear'>('insert');
+
+  const isRunning = sessionState.status === 'RUNNING';
+  const isFinished = sessionState.status === 'FINISHED' && !sessionState.aborted && lastReport !== null;
+  const is80 = config.mode === 'quant_80_in_8';
+  const isDeliberate =
+    (config.mode === 'adaptive_bandit' || config.mode === 'pattern_drill') &&
+    config.drillStyle === 'deliberate';
+
+  // Reset hint toggle whenever a new question appears
+  useEffect(() => {
+    setShowHint(false);
+  }, [sessionState.currentQuestion?.id]);
+
+  // Autofocus answer input immediately when entering RUNNING
+  useEffect(() => {
+    if (isRunning && !(is80 && config.choiceMode)) {
+      inputRef.current?.focus();
+    }
+  }, [isRunning, is80, config.choiceMode, sessionState.currentQuestion?.id]);
+
+  // Global keyboard controls respecting Tab accessibility revision
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT';
+
+      // Alt+R restarts cleanly from IDLE or FINISHED (preserving native Tab traversal)
+      if (e.altKey && (e.key === 'r' || e.key === 'R')) {
+        e.preventDefault();
+        if (isRunning) {
+          onStart();
+        } else {
+          onReset();
+        }
+        return;
+      }
+
+      if (sessionState.status === 'IDLE') {
+        if ((e.key === ' ' || e.key === 'Enter') && !inEditable && target?.tagName !== 'BUTTON') {
+          e.preventDefault();
+          onStart();
+        }
+        return;
+      }
+
+      if (isRunning) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onAbort();
+          return;
+        }
+        // Tab quick-restart ONLY while RUNNING with answer input (or choice view) active
+        if (e.key === 'Tab' && (target === inputRef.current || (is80 && config.choiceMode))) {
+          e.preventDefault();
+          onStart();
+          return;
+        }
+        if (isDeliberate && (e.key === 'h' || e.key === 'H')) {
+          e.preventDefault();
+          setShowHint((prev) => {
+            if (!prev) onMarkHintUsed();
+            return !prev;
+          });
+          return;
+        }
+        if (is80 && config.choiceMode && ['1', '2', '3', '4'].includes(e.key)) {
+          const idx = Number(e.key) - 1;
+          const choice = sessionState.currentQuestion?.choices?.[idx];
+          if (choice !== undefined) {
+            e.preventDefault();
+            onSubmit(choice);
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    sessionState.status,
+    sessionState.currentQuestion,
+    isRunning,
+    is80,
+    isDeliberate,
+    config.choiceMode,
+    onStart,
+    onReset,
+    onAbort,
+    onSubmit,
+    onMarkHintUsed,
+  ]);
+
+  const hintMethods = useMemo(() => {
+    if (!showHint || !sessionState.currentQuestion) return [];
+    const starred = starredMethods[sessionState.currentQuestion.primaryTag] ?? null;
+    return getMethodsForQuestion(sessionState.currentQuestion, starred, 1);
+  }, [showHint, sessionState.currentQuestion, starredMethods]);
+
+  const selectMode = (mode: GameMode) => {
+    setRangesOpen(false);
+    const durationMs =
+      mode === 'quant_80_in_8'
+        ? 480_000
+        : mode === 'adaptive_bandit' || mode === 'pattern_drill'
+          ? config.drillStyle === 'deliberate'
+            ? null
+            : (config.durationMs ?? 120_000)
+          : (config.durationMs ?? 120_000);
+    const next: SessionConfig = {
+      ...config,
+      mode,
+      durationMs,
+      questionLimit: mode === 'quant_80_in_8' ? 80 : null,
+      drillStyle: mode === 'adaptive_bandit' || mode === 'pattern_drill' ? config.drillStyle : 'timed',
+      targetPattern: mode === 'pattern_drill' ? (config.targetPattern ?? 'mul:x8') : null,
+    };
+    onConfigChange(next);
+  };
+
+  const selectDuration = (sec: number) => {
+    onSaveDuration(sec);
+    onConfigChange({ ...config, durationMs: sec * 1000 });
+  };
+
+  const selectDrillStyle = (style: DrillStyle) => {
+    onConfigChange({
+      ...config,
+      drillStyle: style,
+      durationMs: style === 'deliberate' ? null : 120_000,
+    });
+  };
+
+  if (isFinished && lastReport) {
+    return (
+      <SessionReport
+        session={lastReport.session}
+        attempts={lastReport.attempts}
+        historicalAttempts={historicalAttempts}
+        starredMethods={starredMethods}
+        onToggleStar={onToggleStar}
+        onPlayAgain={() => onStart()}
+        onReplaySlowest={onReplaySlowest}
+        onDrillPattern={onDrillPattern}
+      />
+    );
+  }
+
+  const activeCorrect = sessionState.attempts.filter((a) => a.correct).length;
+  const activeWrong = sessionState.attempts.filter((a) => !a.correct && !a.timedOut).length;
+  const activeScore = is80 ? activeCorrect - activeWrong : activeCorrect;
+  const isAdaptiveGroup =
+    config.mode === 'adaptive_bandit' ||
+    config.mode === 'pattern_drill' ||
+    config.mode === 'replay_slowest';
+
+  return (
+    <main className="play-stage">
+      <div className={`play-config ${isRunning ? 'play-config--hidden' : ''}`} aria-hidden={isRunning}>
+        <div className="pill-row" role="group" aria-label="Training mode">
+          <button
+            type="button"
+            className={`pill ${config.mode === 'classic' ? 'pill--active' : ''}`}
+            onClick={() => selectMode('classic')}
+            tabIndex={isRunning ? -1 : 0}
+          >
+            Classic
+          </button>
+          <button
+            type="button"
+            className={`pill ${config.mode === 'quant_sprint' ? 'pill--active' : ''}`}
+            onClick={() => selectMode('quant_sprint')}
+            tabIndex={isRunning ? -1 : 0}
+          >
+            Quant Sprint
+          </button>
+          <button
+            type="button"
+            className={`pill ${config.mode === 'quant_80_in_8' ? 'pill--active' : ''}`}
+            onClick={() => selectMode('quant_80_in_8')}
+            tabIndex={isRunning ? -1 : 0}
+          >
+            80-in-8
+          </button>
+          <button
+            type="button"
+            className={`pill ${isAdaptiveGroup ? 'pill--active' : ''}`}
+            onClick={() => selectMode('adaptive_bandit')}
+            tabIndex={isRunning ? -1 : 0}
+          >
+            Adaptive
+          </button>
+        </div>
+
+        <div className="pill-row" style={{ gap: '8px' }}>
+          {(config.mode === 'classic' || config.mode === 'quant_sprint' || ((config.mode === 'adaptive_bandit' || config.mode === 'pattern_drill') && config.drillStyle === 'timed')) && (
+            <>
+              {DURATION_PRESETS.map((sec) => {
+                const active = config.durationMs === sec * 1000;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    className={`pill mono ${active ? 'pill--active' : ''}`}
+                    onClick={() => selectDuration(sec)}
+                    tabIndex={isRunning ? -1 : 0}
+                  >
+                    {sec}s
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {config.mode === 'classic' && (
+            <button
+              type="button"
+              className="pill"
+              onClick={() => setRangesOpen((v) => !v)}
+              aria-expanded={rangesOpen}
+              tabIndex={isRunning ? -1 : 0}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+            >
+              <span>Ranges</span>
+              <ChevronIcon open={rangesOpen} />
+            </button>
+          )}
+
+          {config.mode === 'quant_80_in_8' && (
+            <>
+              <span className="muted mono" style={{ fontSize: '0.8125rem' }}>
+                80 questions, 8:00, +1 / −1
+              </span>
+              <button
+                type="button"
+                className={`pill ${!config.choiceMode ? 'pill--active' : ''}`}
+                onClick={() => {
+                  onSaveChoiceMode(false);
+                  onConfigChange({ ...config, choiceMode: false });
+                }}
+                tabIndex={isRunning ? -1 : 0}
+              >
+                Typed
+              </button>
+              <button
+                type="button"
+                className={`pill ${config.choiceMode ? 'pill--active' : ''}`}
+                onClick={() => {
+                  onSaveChoiceMode(true);
+                  onConfigChange({ ...config, choiceMode: true });
+                }}
+                tabIndex={isRunning ? -1 : 0}
+              >
+                4-choice (1–4)
+              </button>
+            </>
+          )}
+
+          {isAdaptiveGroup && (
+            <>
+              <button
+                type="button"
+                className={`pill ${config.mode === 'adaptive_bandit' ? 'pill--active' : ''}`}
+                onClick={() => selectMode('adaptive_bandit')}
+                tabIndex={isRunning ? -1 : 0}
+              >
+                Auto-bandit
+              </button>
+              <button
+                type="button"
+                className={`pill ${config.mode === 'pattern_drill' ? 'pill--active' : ''}`}
+                onClick={() => selectMode('pattern_drill')}
+                tabIndex={isRunning ? -1 : 0}
+              >
+                Pattern drill
+              </button>
+              {historicalAttempts.length >= 2 && (
+                <button
+                  type="button"
+                  className={`pill ${config.mode === 'replay_slowest' ? 'pill--active' : ''}`}
+                  onClick={onReplaySlowest}
+                  tabIndex={isRunning ? -1 : 0}
+                >
+                  Replay slowest
+                </button>
+              )}
+              {config.mode === 'adaptive_bandit' && (
+                <select
+                  className="select-clean"
+                  aria-label="Bandit policy"
+                  value={config.banditPolicy}
+                  onChange={(e) => {
+                    const next = e.target.value as BanditPolicy;
+                    onSaveBanditPolicy(next);
+                    onConfigChange({ ...config, banditPolicy: next });
+                  }}
+                  tabIndex={isRunning ? -1 : 0}
+                >
+                  <option value="ucb1">UCB1</option>
+                  <option value="thompson">Thompson</option>
+                </select>
+              )}
+              {config.mode === 'pattern_drill' && (
+                <select
+                  className="select-clean"
+                  aria-label="Target pattern"
+                  value={config.targetPattern ?? 'mul:x8'}
+                  onChange={(e) =>
+                    onConfigChange({ ...config, targetPattern: e.target.value as PatternTag })
+                  }
+                  tabIndex={isRunning ? -1 : 0}
+                >
+                  {DRILLABLE_PATTERNS.map((tag) => (
+                    <option key={tag} value={tag}>
+                      {PATTERN_LABELS[tag]}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {config.mode !== 'replay_slowest' && (
+                <>
+                  <button
+                    type="button"
+                    className={`pill ${config.drillStyle === 'timed' ? 'pill--active' : ''}`}
+                    onClick={() => selectDrillStyle('timed')}
+                    tabIndex={isRunning ? -1 : 0}
+                  >
+                    Timed
+                  </button>
+                  <button
+                    type="button"
+                    className={`pill ${config.drillStyle === 'deliberate' ? 'pill--active' : ''}`}
+                    onClick={() => selectDrillStyle('deliberate')}
+                    tabIndex={isRunning ? -1 : 0}
+                  >
+                    Deliberate
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </div>
+
+        {config.mode === 'classic' && rangesOpen && !isRunning && (
+          <CustomRangesPanel
+            bounds={config.classicBounds}
+            onChange={(next) => {
+              onSaveBounds(next);
+              onConfigChange({ ...config, classicBounds: next });
+            }}
+          />
+        )}
+      </div>
+
+      <div className="play-center">
+        {!isRunning ? (
+          <div className="ready-box">
+            <h1 className="ready-title">Press Space or Enter to start</h1>
+            <p className="ready-sub">
+              {config.mode === 'classic'
+                ? 'Classic Zetamac bounds with zero-latency auto-advance. Question 1 appears when the clock starts.'
+                : config.mode === 'quant_sprint'
+                  ? 'Mixed 2×2 multiplication, near-squares, clean decimals, friendly fractions, and missing operands.'
+                  : config.mode === 'quant_80_in_8'
+                    ? '80 questions in 8 minutes. +1 correct, −1 wrong. Press Enter (or 1–4 in choice mode) to commit.'
+                    : config.mode === 'pattern_drill'
+                      ? `Focused drill on ${PATTERN_LABELS[config.targetPattern ?? 'mul:x8']}.`
+                      : config.mode === 'replay_slowest'
+                        ? 'Replaying your slowest recorded problems in order.'
+                        : 'Adaptive bandit draws from your costliest recent patterns while exploring under-sampled skills.'}
+            </p>
+            <button type="button" className="btn btn--primary" onClick={() => onStart()}>
+              Start session
+            </button>
+            <div className="play-hint-bar">
+              <span className="play-hint-item">
+                <span className="keycap">Space</span> start
+              </span>
+              <span className="play-hint-item">
+                <span className="keycap">Alt+R</span> reset
+              </span>
+              <span className="play-hint-item">
+                <span className="keycap">Esc</span> end run
+              </span>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="hud-strip" aria-live="off">
+              <span className="hud-primary">
+                {isDeliberate
+                  ? formatClock(sessionState.elapsedMs)
+                  : formatClock(sessionState.remainingMs ?? 0)}
+              </span>
+              {is80 && (
+                <span>
+                  {Math.min(80, sessionState.attempts.length + 1)}/80
+                </span>
+              )}
+              {config.mode === 'replay_slowest' && config.questionLimit !== null && (
+                <span>
+                  {Math.min(config.questionLimit, sessionState.attempts.length + 1)}/{config.questionLimit}
+                </span>
+              )}
+              <span
+                className={
+                  sessionState.lastFeedback === 'wrong'
+                    ? 'bad-text'
+                    : sessionState.lastFeedback === 'correct'
+                      ? 'good-text'
+                      : ''
+                }
+              >
+                {is80 ? (activeScore >= 0 ? `+${activeScore}` : `${activeScore}`) : activeScore}
+              </span>
+            </div>
+
+            {sessionState.currentQuestion && (
+              <>
+                <div className="equation">{sessionState.currentQuestion.display}</div>
+
+                {is80 && config.choiceMode && sessionState.currentQuestion.choices ? (
+                  <div className="choice-grid" role="group" aria-label="Answer choices">
+                    {sessionState.currentQuestion.choices.map((choice, idx) => (
+                      <button
+                        key={`${sessionState.currentQuestion?.id}-${choice}`}
+                        type="button"
+                        className="choice-btn"
+                        onClick={() => onSubmit(choice)}
+                      >
+                        <span className="keycap">{idx + 1}</span>
+                        <span>{choice.replace(/-/g, '\u2212')}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    inputMode={sessionState.currentQuestion.integerOnly ? 'numeric' : 'text'}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    aria-label="Answer"
+                    className={`answer-input ${sessionState.lastFeedback === 'wrong' ? 'answer-input--wrong' : ''}`}
+                    value={sessionState.input}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Backspace' || e.key === 'Delete') {
+                        keyKindRef.current = 'delete';
+                      } else if (e.key === 'Enter' && is80) {
+                        e.preventDefault();
+                        onSubmit();
+                      } else {
+                        keyKindRef.current = 'insert';
+                      }
+                    }}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const kind = val.length === 0 ? 'clear' : keyKindRef.current;
+                      onKeystroke(val, kind);
+                      keyKindRef.current = 'insert';
+                    }}
+                  />
+                )}
+
+                {isDeliberate && (
+                  <div className="deliberate-hint">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn--ghost"
+                        onClick={() => {
+                          setShowHint((prev) => {
+                            if (!prev) onMarkHintUsed();
+                            return !prev;
+                          });
+                        }}
+                      >
+                        {showHint ? 'Hide method' : 'Show method (H)'}
+                      </button>
+                      <span className="muted" style={{ fontSize: '0.75rem' }}>
+                        {PATTERN_LABELS[sessionState.currentQuestion.primaryTag]}
+                      </span>
+                    </div>
+                    {showHint && hintMethods[0] && (
+                      <div className="method-card" style={{ marginTop: '10px' }}>
+                        <div className="method-name" style={{ fontSize: '0.875rem' }}>
+                          {hintMethods[0].name}
+                        </div>
+                        <p className="method-summary">{hintMethods[0].summary}</p>
+                        <ol className="method-steps">
+                          {hintMethods[0].steps.slice(0, 2).map((s, idx) => (
+                            <li key={idx} className="method-step">
+                              <span className="method-step-label">{s.label}</span>
+                              <span className="method-step-expr">{s.expression}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+
+      {isRunning && (
+        <div className="focus-footer-hint" aria-hidden="true">
+          <span>
+            <span className="keycap">Tab</span> restart
+          </span>
+          <span>
+            <span className="keycap">Esc</span> end
+          </span>
+        </div>
+      )}
+    </main>
+  );
+}
