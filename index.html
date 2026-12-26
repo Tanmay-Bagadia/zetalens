@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#F7F5F0" />
+    <meta name="description" content="Local-first mental math trainer and performance analyzer." />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <title>ZetaLens</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('zetalens-theme');
+          if (t === 'dark' || t === 'light') {
+            document.documentElement.dataset.theme = t;
+          } else {
+            document.documentElement.dataset.theme = 'light';
+          }
+        } catch (e) {
+          document.documentElement.dataset.theme = 'light';
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
