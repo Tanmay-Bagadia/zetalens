@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import { computeRobustStats, fitShiftedLogNormal } from './analytics';
+import { BANDIT_WINDOW_SIZE, computeBanditArms, selectBanditArm } from './bandit';
+import { serializeRational, fromInt } from './rational';
+import { createSeededRng } from './rng';
+import type { AttemptRecord, PatternTag } from './types';
+
+function makeAttempt(
+  idx: number,
+  tag: PatternTag,
+  totalMs: number,
+  timestamp: number,
+  wrong = false,
+): AttemptRecord {
+  return {
+    id: `a-${tag}-${idx}-${timestamp}`,
+    sessionId: 's1',
+    index: idx,
+    timestamp,
+    mode: 'classic',
+    op: tag.startsWith('div:') ? 'div' : tag.startsWith('add:') ? 'add' : tag.startsWith('sub:') ? 'sub' : 'mul',
+    kind: 'standard',
+    display: '8 × 9',
+    canonicalKey: `mul|standard|8/1|9/1|72/1`,
+    left: serializeRational(fromInt(8)),
+    right: serializeRational(fromInt(9)),
+    eqResult: serializeRational(fromInt(72)),
+    answer: serializeRational(fromInt(72)),
+    integerOnly: true,
+    acceptedForms: ['72'],
+    patternTags: [tag],
+    primaryTag: tag,
+    elapsedInSessionMs: idx * 1000,
+    totalMs,
+    thinkMs: Math.round(totalMs * 0.75),
+    typeMs: totalMs - Math.round(totalMs * 0.75),
+    wrongAttempts: wrong ? ['74'] : [],
+    correct: true,
+    timedOut: false,
+    stalled: totalMs > 4000,
+    hintUsed: false,
+    backspaceCount: wrong ? 2 : 0,
+  };
+}
+
+describe('analytics and non-stationary bandit', () => {
+  it('computes robust latency stats and shifted log-normal fit', () => {
+    const vals = [1100, 1200, 1250, 1300, 1400, 1600, 1900, 2400, 4800];
+    const stats = computeRobustStats(vals);
+    expect(stats.count).toBe(9);
+    expect(stats.median).toBe(1400);
+    expect(stats.iqr).toBeGreaterThan(0);
+    expect(stats.trimmedMean).toBeLessThan(stats.mean);
+
+    const fit = fitShiftedLogNormal(vals);
+    expect(fit).not.toBeNull();
+    expect(fit!.predictedP90Ms).toBeGreaterThan(stats.median);
+  });
+
+  it('decays mastered patterns naturally via the 30-attempt sliding window', () => {
+    const attempts: AttemptRecord[] = [];
+    // Old 30 slow/error-prone mul:x8 attempts
+    for (let i = 0; i < 30; i += 1) {
+      attempts.push(makeAttempt(i, 'mul:x8', 4600, 1000 + i, true));
+    }
+    const before = computeBanditArms(attempts, ['mul:x8', 'mul:x3'], 2).find((a) => a.tag === 'mul:x8')!;
+    expect(before.windowAttempts).toHaveLength(BANDIT_WINDOW_SIZE);
+    expect(before.meanReward).toBeGreaterThan(3);
+
+    // Now add 30 fresh fast clean mul:x8 solves that push out the old ones
+    for (let i = 0; i < 30; i += 1) {
+      attempts.push(makeAttempt(30 + i, 'mul:x8', 1100, 50_000 + i, false));
+    }
+    const after = computeBanditArms(attempts, ['mul:x8', 'mul:x3'], 4).find((a) => a.tag === 'mul:x8')!;
+    expect(after.windowAttempts).toHaveLength(BANDIT_WINDOW_SIZE);
+    expect(after.medianMs).toBe(1100);
+    expect(after.mistakeRate).toBe(0);
+    expect(after.meanReward).toBeLessThan(before.meanReward * 0.25);
+  });
+
+  it('converges toward the slower/error-prone arm under both UCB1 and Thompson sampling', () => {
+    const attempts: AttemptRecord[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      attempts.push(makeAttempt(i, 'mul:x2', 900, 1000 + i, false));
+      attempts.push(makeAttempt(i, 'mul:x8', 4400, 1000 + i, true));
+    }
+    const rng = createSeededRng(77);
+    let picksX8 = 0;
+    for (let i = 0; i < 50; i += 1) {
+      if (selectBanditArm(attempts, 'thompson', rng, ['mul:x2', 'mul:x8'], 2) === 'mul:x8') {
+        picksX8 += 1;
+      }
+    }
+    expect(picksX8).toBeGreaterThan(40);
+    expect(selectBanditArm(attempts, 'ucb1', rng, ['mul:x2', 'mul:x8'], 2)).toBe('mul:x8');
+  });
+});
