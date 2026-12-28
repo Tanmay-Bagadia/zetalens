@@ -25,7 +25,8 @@ import {
 } from '../engine/classifier';
 import type { AttemptRecord, BanditPolicy, GameMode, PatternTag, SessionRecord } from '../engine/types';
 import { Heatmap } from '../components/Heatmap';
-import { ChevronIcon } from '../components/Icons';
+import { ChevronIcon, DownloadIcon } from '../components/Icons';
+import { buildAnkiTsv, triggerFileDownload } from '../storage/exportImport';
 
 type AnalyticsTab = 'overview' | 'benchmarks' | 'heatmaps';
 type HeatmapTab = 'mul' | 'div' | 'sub' | 'add' | 'quant';
@@ -33,6 +34,7 @@ type HeatmapTab = 'mul' | 'div' | 'sub' | 'add' | 'quant';
 interface WeaknessesViewProps {
   sessions: readonly SessionRecord[];
   attempts: readonly AttemptRecord[];
+  starredMethods: Record<string, string>;
   banditPolicy: BanditPolicy;
   onChangePolicy: (policy: BanditPolicy) => void;
   onDrillPattern: (tag: PatternTag) => void;
@@ -56,6 +58,7 @@ function statusDisplay(status: CompanyStatus): { label: string; dot: string; tex
 export function WeaknessesView({
   sessions,
   attempts,
+  starredMethods,
   banditPolicy,
   onChangePolicy,
   onDrillPattern,
@@ -67,6 +70,7 @@ export function WeaknessesView({
   const [heatmapTab, setHeatmapTab] = useState<HeatmapTab>('mul');
   const [benchCat, setBenchCat] = useState<BenchmarkCategory>('classic');
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const scopedSessions = useMemo(
     () => (modeScope === 'all' ? sessions : sessions.filter((s) => s.config.mode === modeScope)),
@@ -98,9 +102,18 @@ export function WeaknessesView({
         Math.max(1, scopedSessions.length),
         scopedArms,
         scopedDurationMs > 0 ? scopedDurationMs : undefined,
+        Date.now(),
       ),
     [scopedAttempts, banditPolicy, scopedSessions.length, scopedArms, scopedDurationMs],
   );
+
+  const handleExportAnki = () => {
+    const { tsv, cardCount } = buildAnkiTsv(scopedAttempts, starredMethods);
+    if (cardCount === 0) return;
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerFileDownload(`zetalens-anki-${stamp}.tsv`, tsv, 'text/tab-separated-values;charset=utf-8');
+    setNotice(`Exported ${cardCount} Anki cards (File \u2192 Import in Anki).`);
+  };
 
   const activeSummaries = useMemo(
     () => summaries.filter((s) => s.count > 0).slice(0, 12),
@@ -264,16 +277,32 @@ export function WeaknessesView({
                       Personal Par = your 25th-percentile clean solve speed {'\u00b7'} Stalls = {'>'}1.8{'\u00d7'} your median
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn--ghost"
-                    onClick={() => setAdvancedOpen((v) => !v)}
-                    aria-expanded={advancedOpen}
-                  >
-                    <span>Adaptive settings</span>
-                    <ChevronIcon open={advancedOpen} />
-                  </button>
+                  <div className="toolbar-inline" style={{ gap: '8px' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn--ghost"
+                      onClick={handleExportAnki}
+                    >
+                      <DownloadIcon />
+                      <span>Export Anki (.tsv)</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn--ghost"
+                      onClick={() => setAdvancedOpen((v) => !v)}
+                      aria-expanded={advancedOpen}
+                    >
+                      <span>Adaptive settings</span>
+                      <ChevronIcon open={advancedOpen} />
+                    </button>
+                  </div>
                 </div>
+
+                {notice && (
+                  <div className="notice-bar" role="status">
+                    {notice}
+                  </div>
+                )}
 
                 {advancedOpen && (
                   <div className="advanced-bar">
@@ -297,7 +326,7 @@ export function WeaknessesView({
                       </button>
                     </div>
                     <span className="muted" style={{ fontSize: '0.75rem' }}>
-                      Weights derive live from your last 30 attempts per pattern so mastered skills decay automatically.
+                      Weights derive live from your last 30 attempts per pattern plus cross-day retention decay so idle skills resurface automatically.
                     </span>
                   </div>
                 )}
@@ -324,7 +353,17 @@ export function WeaknessesView({
                     <tbody>
                       {activeSummaries.map((row) => (
                         <tr key={row.tag}>
-                          <td>{row.label}</td>
+                          <td>
+                            {row.label}
+                            {row.retentionDue && row.daysSinceLast !== null && (
+                              <span
+                                className="due-badge mono"
+                                title="Cross-day retention check due"
+                              >
+                                Due {'\u00b7'} {Math.round(row.daysSinceLast)}d
+                              </span>
+                            )}
+                          </td>
                           {advancedOpen && (
                             <td className="num muted">{row.windowCount}/{row.count}</td>
                           )}

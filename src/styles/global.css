@@ -1521,6 +1521,19 @@ a:focus-visible {
   color: var(--ink);
 }
 
+.due-badge {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+  color: var(--warn-text);
+  white-space: nowrap;
+}
+
 .history-tier {
   display: block;
   font-family: var(--font-sans);

@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import { fromInt, mul, serializeRational } from '../engine/rational';
+import type { AttemptRecord } from '../engine/types';
+import { buildAnkiTsv } from './exportImport';
+
+function makeMulAttempt(
+  id: string,
+  a: number,
+  b: number,
+  totalMs: number,
+  overrides: Partial<AttemptRecord> = {},
+): AttemptRecord {
+  const prod = mul(fromInt(a), fromInt(b));
+  return {
+    id,
+    sessionId: 's1',
+    index: 0,
+    timestamp: 1000,
+    mode: 'classic',
+    op: 'mul',
+    kind: 'standard',
+    display: `${a} \u00d7 ${b}`,
+    canonicalKey: `mul|standard|${a}/1|${b}/1|${prod.n.toString()}/1`,
+    left: serializeRational(fromInt(a)),
+    right: serializeRational(fromInt(b)),
+    eqResult: serializeRational(prod),
+    answer: serializeRational(prod),
+    integerOnly: true,
+    acceptedForms: [prod.n.toString()],
+    patternTags: ['mul:x8'],
+    primaryTag: 'mul:x8',
+    elapsedInSessionMs: 0,
+    totalMs,
+    thinkMs: Math.round(totalMs * 0.7),
+    typeMs: totalMs - Math.round(totalMs * 0.7),
+    wrongAttempts: [],
+    correct: true,
+    timedOut: false,
+    stalled: false,
+    hintUsed: false,
+    backspaceCount: 0,
+    ...overrides,
+  };
+}
+
+describe('Anki TSV export', () => {
+  it('outputs valid Anki headers, deduplicates keys, ranks misses first, and applies starred methods', () => {
+    const fast = makeMulAttempt('a1', 3, 4, 800, { primaryTag: 'mul:x3', patternTags: ['mul:x3'] });
+    const dupClean = makeMulAttempt('a2', 8, 87, 1800);
+    const dupMiss = makeMulAttempt('a3', 8, 87, 4900, {
+      correct: false,
+      timedOut: true,
+      stalled: true,
+    });
+    const stalled = makeMulAttempt('a4', 7, 68, 3200, {
+      primaryTag: 'mul:x7',
+      patternTags: ['mul:x7'],
+      stalled: true,
+    });
+
+    const { tsv, cardCount } = buildAnkiTsv(
+      [fast, dupClean, dupMiss, stalled],
+      { 'mul:x8': 'distributive-split' },
+      10,
+    );
+
+    expect(cardCount).toBe(3);
+    const lines = tsv.trimEnd().split('\n');
+    expect(lines[0]).toBe('#separator:tab');
+    expect(lines[1]).toBe('#html:true');
+    expect(lines[2]).toBe('#tags column:3');
+
+    const rows = lines.slice(3);
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.split('\t')).toHaveLength(3);
+    }
+
+    // Missed 8 × 87 must rank first and respect starred distributive-split method
+    const [front0, back0, tags0] = rows[0]!.split('\t') as [string, string, string];
+    expect(front0).toContain('8 \u00d7 87');
+    expect(back0).toContain('696');
+    expect(back0).toContain('Left-to-right split');
+    expect(tags0).toBe('zetalens classic mul_x8');
+
+    // Stalled 7 × 68 ranks ahead of fast clean 3 × 4
+    expect(rows[1]).toContain('7 \u00d7 68');
+    expect(rows[2]).toContain('3 \u00d7 4');
+  });
+
+  it('handles empty attempts cleanly', () => {
+    const res = buildAnkiTsv([], {});
+    expect(res.cardCount).toBe(0);
+    expect(res.tsv).toBe('#separator:tab\n#html:true\n#tags column:3\n');
+  });
+});

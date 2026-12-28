@@ -139,6 +139,7 @@ export function useSessionController({
             undefined,
             sessionCountRef.current,
             totalDurationRef.current,
+            Date.now(),
           );
           return generateForPattern(arm, rng, cooldown, 'adaptive_bandit');
         }

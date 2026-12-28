@@ -28,6 +28,12 @@ export const UCB_EXPLORATION_C = 1.0;
 export const MISTAKE_PENALTY_SEC = 1.2;
 export const STALL_PENALTY_SEC = 0.5;
 
+/** Cross-day retention decay parameters (exponential forgetting curve over days). */
+export const RETENTION_BASE_HALF_LIFE_DAYS = 4;
+export const RETENTION_MAX_HALF_LIFE_DAYS = 14;
+export const RETENTION_BOOST_WEIGHT = 1.1;
+export const RETENTION_DUE_THRESHOLD = 0.75;
+
 /** Anti-repeat cooldown ring buffer parameters. */
 export const COOLDOWN_SIZE = 8;
 export const MAX_GEN_RETRIES = 40;

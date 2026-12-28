@@ -1,5 +1,8 @@
-import { formatCanonical, deserializeRational } from '../engine/rational';
-import type { AttemptRecord, GameMode, PreferencesMap, SessionRecord } from '../engine/types';
+import { computePatternParMs } from '../engine/analytics';
+import { PATTERN_LABELS } from '../engine/classifier';
+import { getMethodsForQuestion } from '../engine/methods/registry';
+import { deserializeRational, formatCanonical, formatDisplay } from '../engine/rational';
+import type { AttemptRecord, GameMode, PreferencesMap, Question, SessionRecord } from '../engine/types';
 
 export interface BackupPayloadV1 {
   schemaVersion: 1;
@@ -129,4 +132,103 @@ export function triggerFileDownload(filename: string, content: string, mimeType:
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function sanitizeTsvCell(cell: string): string {
+  return cell.replace(/[\t\r\n]+/g, ' ').trim();
+}
+
+function attemptWeaknessScore(a: AttemptRecord, parMs: number | null): number {
+  let score = 0;
+  if (!a.correct || a.timedOut) score += 10_000;
+  if (a.wrongAttempts.length > 0) score += 4_000;
+  if (a.stalled) score += 2_500;
+  score += parMs !== null ? Math.max(0, a.totalMs - parMs) : a.totalMs;
+  return score;
+}
+
+/**
+ * Exports the user's hardest/slowest unique problems as an Anki 2.1.54+ `.tsv` deck
+ * with HTML formatting, exact answers, preferred mental math method steps, and tags.
+ */
+export function buildAnkiTsv(
+  attempts: readonly AttemptRecord[],
+  starredMethods: Record<string, string>,
+  limit = 40,
+): { tsv: string; cardCount: number } {
+  const header = ['#separator:tab', '#html:true', '#tags column:3'];
+  if (attempts.length === 0) {
+    return { tsv: `${header.join('\n')}\n`, cardCount: 0 };
+  }
+
+  const parCache = new Map<string, number | null>();
+  const getPar = (tag: AttemptRecord['primaryTag']): number | null => {
+    if (!parCache.has(tag)) {
+      parCache.set(tag, computePatternParMs(attempts, tag));
+    }
+    return parCache.get(tag) ?? null;
+  };
+
+  // Deduplicate by canonicalKey, keeping the worst / most informative attempt
+  const byKey = new Map<string, { attempt: AttemptRecord; score: number }>();
+  for (const a of attempts) {
+    const score = attemptWeaknessScore(a, getPar(a.primaryTag));
+    const prev = byKey.get(a.canonicalKey);
+    if (!prev || score > prev.score) {
+      byKey.set(a.canonicalKey, { attempt: a, score });
+    }
+  }
+
+  const selected = [...byKey.values()]
+    .sort((x, y) => y.score - x.score)
+    .slice(0, Math.max(1, limit));
+
+  const lines: string[] = [...header];
+  for (const { attempt: a } of selected) {
+    const q: Question = {
+      id: a.id,
+      canonicalKey: a.canonicalKey,
+      mode: a.mode,
+      op: a.op,
+      kind: a.kind,
+      left: deserializeRational(a.left),
+      right: deserializeRational(a.right),
+      eqResult: deserializeRational(a.eqResult),
+      answer: deserializeRational(a.answer),
+      integerOnly: a.integerOnly,
+      display: a.display,
+      acceptedForms: a.acceptedForms,
+      patternTags: a.patternTags,
+      primaryTag: a.primaryTag,
+    };
+
+    const ansStr = formatDisplay(q.answer, a.kind === 'fraction_op');
+    const patternLabel = PATTERN_LABELS[a.primaryTag];
+    const front = `<div style="font-family:monospace;font-size:1.35em">${escapeHtml(a.display)}</div><div style="font-size:0.8em;opacity:0.7;margin-top:4px">${escapeHtml(patternLabel)}</div>`;
+
+    const method = getMethodsForQuestion(q, starredMethods[a.primaryTag] ?? null, 3)[0] ?? null;
+    let back = `<div style="font-family:monospace;font-size:1.35em"><b>${escapeHtml(ansStr)}</b></div>`;
+    if (method) {
+      const stepsHtml = method.steps
+        .map(
+          (s) =>
+            `<li><span>${escapeHtml(s.label)}:</span> <code>${escapeHtml(s.expression)}</code></li>`,
+        )
+        .join('');
+      back += `<div style="margin-top:10px;text-align:left;font-size:0.9em"><b>${escapeHtml(method.name)}</b><ol style="margin:6px 0 0;padding-left:20px">${stepsHtml}</ol></div>`;
+    }
+
+    const tags = `zetalens ${a.mode} ${a.primaryTag.replace(/:/g, '_')}`;
+    lines.push(`${sanitizeTsvCell(front)}\t${sanitizeTsvCell(back)}\t${sanitizeTsvCell(tags)}`);
+  }
+
+  return { tsv: `${lines.join('\n')}\n`, cardCount: selected.length };
 }

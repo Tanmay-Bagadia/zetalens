@@ -161,4 +161,43 @@ describe('analytics and non-stationary bandit', () => {
     expect(cell.ratio).not.toBeNull();
     expect(cell.ratio!).toBeGreaterThan(1);
   });
+
+  it('applies cross-day retention decay so stale patterns resurface over equally-fast fresh ones', () => {
+    const DAY = 86_400_000;
+    const now = 30 * DAY;
+    const attempts: AttemptRecord[] = [];
+    // Both mul:x6 (fresh) and mul:x7 (10 days stale) have identical speed and accuracy
+    for (let i = 0; i < 10; i += 1) {
+      attempts.push(makeAttempt(i, 'mul:x6', 1500, now - i * 1000, false));
+      attempts.push(makeAttempt(i, 'mul:x7', 1500, now - 10 * DAY - i * 1000, false));
+    }
+
+    const arms = computeBanditArms(attempts, ['mul:x6', 'mul:x7'], 2, undefined, now);
+    const fresh = arms.find((a) => a.tag === 'mul:x6')!;
+    const stale = arms.find((a) => a.tag === 'mul:x7')!;
+
+    expect(fresh.retrievability).toBe(1);
+    expect(fresh.retentionBoost).toBe(0);
+    expect(fresh.retentionDue).toBe(false);
+
+    expect(stale.daysSinceLast).toBeCloseTo(10, 1);
+    expect(stale.retrievability!).toBeLessThan(0.75);
+    expect(stale.retentionDue).toBe(true);
+    expect(stale.retentionBoost).toBeGreaterThan(0);
+    expect(stale.ucbScore).toBeGreaterThan(fresh.ucbScore);
+
+    const rng = createSeededRng(12);
+    expect(selectBanditArm(attempts, 'ucb1', rng, ['mul:x6', 'mul:x7'], 2, undefined, now)).toBe('mul:x7');
+
+    // Clean, heavily practiced arm retains a longer half-life than an error-prone arm at the same age
+    const cmpAttempts: AttemptRecord[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      cmpAttempts.push(makeAttempt(i, 'mul:x4', 1200, now - 5 * DAY - i * 1000, false));
+      cmpAttempts.push(makeAttempt(i, 'mul:x9', 3500, now - 5 * DAY - i * 1000, true));
+    }
+    const cmpArms = computeBanditArms(cmpAttempts, ['mul:x4', 'mul:x9'], 4, undefined, now);
+    const clean = cmpArms.find((a) => a.tag === 'mul:x4')!;
+    const rough = cmpArms.find((a) => a.tag === 'mul:x9')!;
+    expect(clean.retrievability!).toBeGreaterThan(rough.retrievability!);
+  });
 });

@@ -230,6 +230,10 @@ export interface PatternSummary {
   readonly secondsLostPer120s: number;
   readonly banditScore: number;
   readonly banditShare: number; // 0..100
+  readonly lastPracticedAt: number | null;
+  readonly daysSinceLast: number | null;
+  readonly retrievability: number | null;
+  readonly retentionDue: boolean;
 }
 
 export interface PreferencesMap {

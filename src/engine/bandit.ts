@@ -7,6 +7,10 @@ import {
 import {
   BANDIT_WINDOW_SIZE,
   MISTAKE_PENALTY_SEC,
+  RETENTION_BASE_HALF_LIFE_DAYS,
+  RETENTION_BOOST_WEIGHT,
+  RETENTION_DUE_THRESHOLD,
+  RETENTION_MAX_HALF_LIFE_DAYS,
   STALL_PENALTY_SEC,
   UCB_EXPLORATION_C,
 } from './config';
@@ -32,29 +36,41 @@ export interface ArmStats {
   readonly secondsLostPer120s: number;
   readonly meanReward: number;
   readonly variance: number;
+  readonly lastPracticedAt: number | null;
+  readonly daysSinceLast: number | null;
+  readonly retrievability: number | null;
+  readonly retentionBoost: number;
+  readonly retentionDue: boolean;
   readonly ucbScore: number;
 }
+
+const MS_PER_DAY = 86_400_000;
 
 /**
  * Computes non-stationary per-pattern bandit arm statistics dynamically from `attempts`.
  * Zero fabricated priors or duplicated storage: deleting/importing attempts updates every arm.
+ * Pass `nowMs` from the caller to keep the engine pure (no Date.now() inside src/engine/).
  */
 export function computeBanditArms(
   attempts: readonly AttemptRecord[],
   arms: readonly PatternTag[] = DEFAULT_BANDIT_ARMS,
   sessionCount = 1,
   totalDurationMs?: number,
+  nowMs?: number,
 ): ArmStats[] {
   const byTag = new Map<PatternTag, AttemptRecord[]>();
   for (const tag of arms) {
     byTag.set(tag, []);
   }
+  let maxAttemptTs = 0;
   for (const a of attempts) {
+    if (a.timestamp > maxAttemptTs) maxAttemptTs = a.timestamp;
     const bucket = byTag.get(a.primaryTag);
     if (bucket) {
       bucket.push(a);
     }
   }
+  const refNowMs = nowMs !== undefined ? nowMs : maxAttemptTs;
 
   const effective120sGames =
     totalDurationMs !== undefined && totalDurationMs > 0
@@ -105,6 +121,27 @@ export function computeBanditArms(
           (rewards.length - 1)
         : 1.0;
 
+    // Cross-day retention decay (exponential forgetting curve over days since last attempt)
+    let lastPracticedAt: number | null = null;
+    let daysSinceLast: number | null = null;
+    let retrievability: number | null = null;
+    let retentionBoost = 0;
+    let retentionDue = false;
+    if (windowAttempts.length > 0) {
+      lastPracticedAt = windowAttempts[0]!.timestamp;
+      const rawDays = Math.max(0, (refNowMs - lastPracticedAt) / MS_PER_DAY);
+      const cleanliness = Math.max(0, 1 - mistakeRate * 2 - stallRate);
+      const exposure = Math.min(1, windowAttempts.length / BANDIT_WINDOW_SIZE);
+      const stabilityDays =
+        RETENTION_BASE_HALF_LIFE_DAYS +
+        (RETENTION_MAX_HALF_LIFE_DAYS - RETENTION_BASE_HALF_LIFE_DAYS) * cleanliness * exposure;
+      const rawR = Math.exp(-Math.LN2 * (rawDays / stabilityDays));
+      daysSinceLast = Number(rawDays.toFixed(1));
+      retrievability = Number(rawR.toFixed(2));
+      retentionBoost = RETENTION_BOOST_WEIGHT * (1 - rawR);
+      retentionDue = rawR < RETENTION_DUE_THRESHOLD;
+    }
+
     return {
       tag,
       totalCount: allForTag.length,
@@ -117,6 +154,11 @@ export function computeBanditArms(
       secondsLostPer120s,
       meanReward,
       variance,
+      lastPracticedAt,
+      daysSinceLast,
+      retrievability,
+      retentionBoost,
+      retentionDue,
     };
   });
 
@@ -125,7 +167,7 @@ export function computeBanditArms(
   return precomputed.map((arm) => {
     const n = arm.windowAttempts.length;
     const bonus = UCB_EXPLORATION_C * Math.sqrt(logTotal / (n + 0.5));
-    const ucbScore = arm.meanReward + bonus;
+    const ucbScore = arm.meanReward + arm.retentionBoost + bonus;
     return {
       ...arm,
       ucbScore,
@@ -140,8 +182,9 @@ export function selectBanditArm(
   arms: readonly PatternTag[] = DEFAULT_BANDIT_ARMS,
   sessionCount = 1,
   totalDurationMs?: number,
+  nowMs?: number,
 ): PatternTag {
-  const stats = computeBanditArms(attempts, arms, sessionCount, totalDurationMs);
+  const stats = computeBanditArms(attempts, arms, sessionCount, totalDurationMs, nowMs);
   if (stats.length === 0) {
     throw new Error('Cannot select bandit arm from an empty list');
   }
@@ -154,10 +197,10 @@ export function selectBanditArm(
     if (policy === 'ucb1') {
       score = arm.ucbScore + rng.next() * 1e-6;
     } else {
-      // Thompson Sampling over Normal posterior of expected seconds-saved reward
+      // Thompson Sampling over Normal posterior of expected seconds-saved reward + retention boost
       const n = arm.windowAttempts.length;
       const stdErr = Math.sqrt((arm.variance + 0.15) / (n + 1));
-      score = arm.meanReward + stdErr * rng.normal();
+      score = arm.meanReward + arm.retentionBoost + stdErr * rng.normal();
     }
     if (score > bestScore) {
       bestScore = score;
@@ -173,14 +216,15 @@ export function buildPatternSummaries(
   sessionCount: number,
   arms: readonly PatternTag[] = DEFAULT_BANDIT_ARMS,
   totalDurationMs?: number,
+  nowMs?: number,
 ): PatternSummary[] {
-  const stats = computeBanditArms(attempts, arms, sessionCount, totalDurationMs);
+  const stats = computeBanditArms(attempts, arms, sessionCount, totalDurationMs, nowMs);
   const rawWeights = stats.map((s) =>
     Math.max(
       0.01,
       policy === 'ucb1'
         ? s.ucbScore
-        : s.meanReward + Math.sqrt((s.variance + 0.15) / (s.windowAttempts.length + 1)) * 0.5,
+        : s.meanReward + s.retentionBoost + Math.sqrt((s.variance + 0.15) / (s.windowAttempts.length + 1)) * 0.5,
     ),
   );
   const weightSum = rawWeights.reduce((acc, w) => acc + w, 0);
@@ -203,6 +247,10 @@ export function buildPatternSummaries(
         secondsLostPer120s: s.secondsLostPer120s,
         banditScore: Number(score.toFixed(3)),
         banditShare: Number(share.toFixed(1)),
+        lastPracticedAt: s.lastPracticedAt,
+        daysSinceLast: s.daysSinceLast,
+        retrievability: s.retrievability,
+        retentionDue: s.retentionDue,
       };
     })
     .sort((a, b) => {

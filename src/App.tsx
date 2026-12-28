@@ -219,6 +219,7 @@ export function App() {
         <WeaknessesView
           sessions={store.sessions}
           attempts={store.attempts}
+          starredMethods={store.preferences.starredMethods}
           banditPolicy={config.banditPolicy}
           onChangePolicy={(p) => {
             setConfig((prev) => ({ ...prev, banditPolicy: p }));

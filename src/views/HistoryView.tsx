@@ -8,6 +8,7 @@ import {
 } from '../engine/benchmarks';
 import type { AttemptRecord, GameMode, PatternTag, PreferencesMap, SessionRecord } from '../engine/types';
 import {
+  buildAnkiTsv,
   buildBackupJson,
   buildSessionMarkdown,
   formatModeLabel,
@@ -145,11 +146,25 @@ export function HistoryView({
     }
   };
 
+  const handleExportAnki = () => {
+    const { tsv, cardCount } = buildAnkiTsv(attempts, preferences.starredMethods);
+    if (cardCount === 0) return;
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerFileDownload(`zetalens-anki-${stamp}.tsv`, tsv, 'text/tab-separated-values;charset=utf-8');
+    setNotice(`Exported ${cardCount} Anki cards (File \u2192 Import in Anki).`);
+  };
+
   return (
     <main className="page-shell">
       <div className="page-header">
         <h1 className="page-title">History</h1>
         <div className="toolbar-inline">
+          {attempts.length > 0 && (
+            <button type="button" className="btn btn--ghost" onClick={handleExportAnki}>
+              <DownloadIcon />
+              <span>Export Anki</span>
+            </button>
+          )}
           <button type="button" className="btn btn--ghost" onClick={handleExportJson}>
             <DownloadIcon />
             <span>Export JSON</span>
