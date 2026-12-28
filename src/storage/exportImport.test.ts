@@ -44,7 +44,7 @@ function makeMulAttempt(
 }
 
 describe('Anki TSV export', () => {
-  it('outputs valid Anki headers, deduplicates keys, ranks misses first, and applies starred methods', () => {
+  it('outputs valid Anki headers, hides pattern label from front, filters out fast clean solves, and applies starred methods', () => {
     const fast = makeMulAttempt('a1', 3, 4, 800, { primaryTag: 'mul:x3', patternTags: ['mul:x3'] });
     const dupClean = makeMulAttempt('a2', 8, 87, 1800);
     const dupMiss = makeMulAttempt('a3', 8, 87, 4900, {
@@ -64,28 +64,48 @@ describe('Anki TSV export', () => {
       10,
     );
 
-    expect(cardCount).toBe(3);
+    // Fast clean 3 × 4 is filtered out; only miss + stall are exported
+    expect(cardCount).toBe(2);
     const lines = tsv.trimEnd().split('\n');
     expect(lines[0]).toBe('#separator:tab');
     expect(lines[1]).toBe('#html:true');
     expect(lines[2]).toBe('#tags column:3');
 
     const rows = lines.slice(3);
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(2);
     for (const row of rows) {
       expect(row.split('\t')).toHaveLength(3);
     }
 
-    // Missed 8 × 87 must rank first and respect starred distributive-split method
+    // Missed 8 × 87 must rank first, hide pattern label on front, show it on back, and use starred method
     const [front0, back0, tags0] = rows[0]!.split('\t') as [string, string, string];
     expect(front0).toContain('8 \u00d7 87');
+    expect(front0).not.toContain('Multiplication \u00d78');
     expect(back0).toContain('696');
+    expect(back0).toContain('Multiplication \u00d78');
     expect(back0).toContain('Left-to-right split');
     expect(tags0).toBe('zetalens classic mul_x8');
 
-    // Stalled 7 × 68 ranks ahead of fast clean 3 × 4
+    // Stalled 7 × 68 is included; fast clean 3 × 4 is excluded
     expect(rows[1]).toContain('7 \u00d7 68');
-    expect(rows[2]).toContain('3 \u00d7 4');
+    expect(tsv).not.toContain('3 \u00d7 4');
+  });
+
+  it('includes above-par solves and returns 0 cards when every attempt is clean and fast', () => {
+    const cleanFast = [1000, 1000, 1000, 1000, 1000].map((ms, i) =>
+      makeMulAttempt(`cf-${i}`, 3, 2 + i, ms, { primaryTag: 'mul:x3', patternTags: ['mul:x3'] }),
+    );
+    const allClean = buildAnkiTsv(cleanFast, {});
+    expect(allClean.cardCount).toBe(0);
+    expect(allClean.tsv).toBe('#separator:tab\n#html:true\n#tags column:3\n');
+
+    const withSlow = [
+      ...cleanFast,
+      makeMulAttempt('slow-1', 3, 9, 1600, { primaryTag: 'mul:x3', patternTags: ['mul:x3'] }),
+    ];
+    const res = buildAnkiTsv(withSlow, {});
+    expect(res.cardCount).toBe(1);
+    expect(res.tsv).toContain('3 \u00d7 9');
   });
 
   it('handles empty attempts cleanly', () => {

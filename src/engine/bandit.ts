@@ -257,6 +257,9 @@ export function buildPatternSummaries(
       if (b.secondsLostPer120s !== a.secondsLostPer120s) {
         return b.secondsLostPer120s - a.secondsLostPer120s;
       }
+      if (a.retentionDue !== b.retentionDue) {
+        return a.retentionDue ? -1 : 1;
+      }
       return b.banditScore - a.banditScore;
     });
 }

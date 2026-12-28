@@ -252,5 +252,24 @@ describe('problem generators', () => {
         expect(Math.abs(v - 219), `excessive swing ${v} for 219`).toBeLessThanOrEqual(80);
       }
     }
+
+    // 1/2 + 1/2 = 1 -> tight integer choices strictly within {1, 2, 3, 4} (no loose fallback 6)
+    for (let i = 0; i < 30; i += 1) {
+      const choices = buildChoices({
+        op: 'add',
+        kind: 'fraction_op',
+        left: fromFraction(1, 2),
+        right: fromFraction(1, 2),
+        answer: fromFraction(1, 1),
+        integerOnly: false,
+        preferFraction: true,
+        rng,
+      });
+      expect(choices).toHaveLength(4);
+      for (const c of choices) {
+        const v = Number(c);
+        expect([1, 2, 3, 4], `unexpected loose distractor ${c} for 1/2 + 1/2 = 1`).toContain(v);
+      }
+    }
   });
 });

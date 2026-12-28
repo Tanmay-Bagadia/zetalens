@@ -1,4 +1,4 @@
-import { PATTERN_LABELS, getPatternOp } from './classifier';
+import { PATTERN_LABELS, getPatternOp, isQuantPattern } from './classifier';
 import {
   FATIGUE_BUCKET_SEC,
   FATIGUE_SLIVER_MS,
@@ -149,9 +149,9 @@ export function computeOpMedians(
 /**
  * Hierarchical personal empirical target (P25 of clean solves, zero hardcoded ms guesses):
  * 1. Clean solves for this exact pattern (newest PAR_LOOKBACK)
- * 2. Clean solves for this operation (newest PAR_LOOKBACK)
- * 3. All clean solves overall (newest PAR_LOOKBACK)
- * 4. null (calibrating until MIN_SAMPLES_FOR_STATS clean solves exist)
+ * 2. Classic only: clean solves for this same-tier operation (newest PAR_LOOKBACK)
+ * 3. Clean solves in the same tier (Classic vs Quant) overall (newest PAR_LOOKBACK)
+ * 4. null (never mixes Classic speeds into Quant/2x2/Missing-operand targets)
  */
 export function computePatternParMs(
   attempts: readonly AttemptRecord[],
@@ -167,17 +167,55 @@ export function computePatternParMs(
     return Math.max(MIN_PAR_FLOOR_MS, Math.round(percentile(sorted, PAR_PERCENTILE)));
   }
 
-  const op = getPatternOp(tag);
-  const byOp = cleanAll.filter((a) => a.op === op).slice(0, PAR_LOOKBACK);
-  if (byOp.length >= MIN_SAMPLES_FOR_STATS) {
-    const sorted = byOp.map((a) => a.totalMs).sort((a, b) => a - b);
+  const isQuant = isQuantPattern(tag);
+  const sameTier = cleanAll.filter((a) => isQuantPattern(a.primaryTag) === isQuant);
+
+  if (!isQuant) {
+    const op = getPatternOp(tag);
+    const byOp = sameTier.filter((a) => a.op === op).slice(0, PAR_LOOKBACK);
+    if (byOp.length >= MIN_SAMPLES_FOR_STATS) {
+      const sorted = byOp.map((a) => a.totalMs).sort((a, b) => a - b);
+      return Math.max(MIN_PAR_FLOOR_MS, Math.round(percentile(sorted, PAR_PERCENTILE)));
+    }
+  }
+
+  const tierSlice = sameTier.slice(0, PAR_LOOKBACK);
+  if (tierSlice.length >= MIN_SAMPLES_FOR_STATS) {
+    const sorted = tierSlice.map((a) => a.totalMs).sort((a, b) => a - b);
     return Math.max(MIN_PAR_FLOOR_MS, Math.round(percentile(sorted, PAR_PERCENTILE)));
   }
 
-  const global = cleanAll.slice(0, PAR_LOOKBACK);
-  if (global.length >= MIN_SAMPLES_FOR_STATS) {
-    const sorted = global.map((a) => a.totalMs).sort((a, b) => a - b);
-    return Math.max(MIN_PAR_FLOOR_MS, Math.round(percentile(sorted, PAR_PERCENTILE)));
+  return null;
+}
+
+/**
+ * Pattern/tier-scoped median baseline for stall detection so Classic speeds
+ * never falsely flag Quant, 2x2, or Missing-operand solves as stalls.
+ */
+export function computeStallBaselineMs(
+  attempts: readonly AttemptRecord[],
+  attempt: Pick<AttemptRecord, 'primaryTag' | 'op'>,
+): number | null {
+  const solvedAll = attempts
+    .filter((a) => a.correct && !a.timedOut)
+    .sort((a, b) => b.timestamp - a.timestamp);
+
+  const byTag = solvedAll.filter((a) => a.primaryTag === attempt.primaryTag).slice(0, PAR_LOOKBACK);
+  if (byTag.length >= MIN_SAMPLES_FOR_STATS) {
+    return Math.round(median(byTag.map((a) => a.totalMs)));
+  }
+
+  const isQuant = isQuantPattern(attempt.primaryTag);
+  const sameTier = solvedAll.filter((a) => isQuantPattern(a.primaryTag) === isQuant);
+
+  const sameTierOp = sameTier.filter((a) => a.op === attempt.op).slice(0, PAR_LOOKBACK);
+  if (sameTierOp.length >= MIN_SAMPLES_FOR_STATS) {
+    return Math.round(median(sameTierOp.map((a) => a.totalMs)));
+  }
+
+  const tierSlice = sameTier.slice(0, PAR_LOOKBACK);
+  if (tierSlice.length >= MIN_SAMPLES_FOR_STATS) {
+    return Math.round(median(tierSlice.map((a) => a.totalMs)));
   }
 
   return null;

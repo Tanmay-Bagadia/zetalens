@@ -692,7 +692,7 @@ export function computeReadinessOverview(
   });
 
   const takeaways: string[] = [];
-  const top = topWeaknesses[0];
+  const top = [...topWeaknesses].sort((a, b) => b.secondsLostPer120s - a.secondsLostPer120s)[0];
   if (top && top.secondsLostPer120s >= 0.4) {
     const vsLabel =
       top.parMs !== null

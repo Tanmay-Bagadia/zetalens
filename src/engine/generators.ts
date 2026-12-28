@@ -211,6 +211,8 @@ export function buildChoices(params: {
             ...(Math.abs(ansInt) >= 60 ? [20, -20] : []),
           ].map((v) => fromInt(v));
         }
+      } else if (Math.abs(ansInt) <= 4) {
+        offsets = [1, -1, 2, -2, 3, -3].map((v) => fromInt(v));
       } else if (Math.abs(ansInt) < 20) {
         offsets = [1, -1, 2, -2, 3, -3, 4, -4, 5, -5].map((v) => fromInt(v));
       } else {

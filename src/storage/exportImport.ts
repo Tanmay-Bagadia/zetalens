@@ -155,6 +155,16 @@ function attemptWeaknessScore(a: AttemptRecord, parMs: number | null): number {
   return score;
 }
 
+export function isWeakAttempt(a: AttemptRecord, parMs: number | null): boolean {
+  return (
+    !a.correct ||
+    a.timedOut ||
+    a.stalled ||
+    a.wrongAttempts.length > 0 ||
+    (parMs !== null && a.totalMs > parMs)
+  );
+}
+
 /**
  * Exports the user's hardest/slowest unique problems as an Anki 2.1.54+ `.tsv` deck
  * with HTML formatting, exact answers, preferred mental math method steps, and tags.
@@ -177,14 +187,20 @@ export function buildAnkiTsv(
     return parCache.get(tag) ?? null;
   };
 
-  // Deduplicate by canonicalKey, keeping the worst / most informative attempt
+  // Filter to actual weaknesses and deduplicate by canonicalKey, keeping the worst attempt
   const byKey = new Map<string, { attempt: AttemptRecord; score: number }>();
   for (const a of attempts) {
-    const score = attemptWeaknessScore(a, getPar(a.primaryTag));
+    const parMs = getPar(a.primaryTag);
+    if (!isWeakAttempt(a, parMs)) continue;
+    const score = attemptWeaknessScore(a, parMs);
     const prev = byKey.get(a.canonicalKey);
     if (!prev || score > prev.score) {
       byKey.set(a.canonicalKey, { attempt: a, score });
     }
+  }
+
+  if (byKey.size === 0) {
+    return { tsv: `${header.join('\n')}\n`, cardCount: 0 };
   }
 
   const selected = [...byKey.values()]
@@ -212,10 +228,10 @@ export function buildAnkiTsv(
 
     const ansStr = formatDisplay(q.answer, a.kind === 'fraction_op');
     const patternLabel = PATTERN_LABELS[a.primaryTag];
-    const front = `<div style="font-family:monospace;font-size:1.35em">${escapeHtml(a.display)}</div><div style="font-size:0.8em;opacity:0.7;margin-top:4px">${escapeHtml(patternLabel)}</div>`;
+    const front = `<div style="font-family:monospace;font-size:1.35em">${escapeHtml(a.display)}</div>`;
 
     const method = getMethodsForQuestion(q, starredMethods[a.primaryTag] ?? null, 3)[0] ?? null;
-    let back = `<div style="font-family:monospace;font-size:1.35em"><b>${escapeHtml(ansStr)}</b></div>`;
+    let back = `<div style="font-family:monospace;font-size:1.35em"><b>${escapeHtml(ansStr)}</b></div><div style="font-size:0.8em;opacity:0.7;margin-top:4px">${escapeHtml(patternLabel)}</div>`;
     if (method) {
       const stepsHtml = method.steps
         .map(

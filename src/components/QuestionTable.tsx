@@ -21,7 +21,12 @@ export function QuestionTable({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const rows = useMemo(() => {
-    const pool = historicalAttempts.length >= 5 ? historicalAttempts : attempts;
+    const existingIds = new Set(historicalAttempts.map((a) => a.id));
+    const merged = [
+      ...historicalAttempts,
+      ...attempts.filter((a) => !existingIds.has(a.id)),
+    ];
+    const pool = merged.length > 0 ? merged : attempts;
     const parCache = new Map<string, number | null>();
     const enriched = attempts.map((a) => {
       let par = parCache.get(a.primaryTag);

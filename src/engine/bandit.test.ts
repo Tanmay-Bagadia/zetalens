@@ -6,7 +6,7 @@ import {
   computeRobustStats,
   fitShiftedLogNormal,
 } from './analytics';
-import { BANDIT_WINDOW_SIZE, computeBanditArms, selectBanditArm } from './bandit';
+import { BANDIT_WINDOW_SIZE, buildPatternSummaries, computeBanditArms, selectBanditArm } from './bandit';
 import { serializeRational, fromInt } from './rational';
 import { createSeededRng } from './rng';
 import type { AttemptRecord, PatternTag } from './types';
@@ -146,8 +146,11 @@ describe('analytics and non-stationary bandit', () => {
     expect(computePatternParMs(five, 'mul:x8')).toBe(1200);
     // Sibling mul pattern falls back hierarchically to personal op P25
     expect(computePatternParMs(five, 'mul:x7')).toBe(1200);
-    // Unseen op falls back hierarchically to global personal P25
+    // Unseen Classic op falls back hierarchically to Classic tier personal P25
     expect(computePatternParMs(five, 'add:no_carry')).toBe(1200);
+    // Quant patterns MUST NOT inherit Classic mul par
+    expect(computePatternParMs(five, 'quant:missing_op')).toBeNull();
+    expect(computePatternParMs(five, 'mul:2x2_general')).toBeNull();
 
     // Heatmap computes relative ratio against personal par
     const slow = [
@@ -199,5 +202,10 @@ describe('analytics and non-stationary bandit', () => {
     const clean = cmpArms.find((a) => a.tag === 'mul:x4')!;
     const rough = cmpArms.find((a) => a.tag === 'mul:x9')!;
     expect(clean.retrievability!).toBeGreaterThan(rough.retrievability!);
+
+    // buildPatternSummaries ranks retentionDue arms ahead of equally-fast (0.0s lost) fresh arms
+    const summaries = buildPatternSummaries(attempts, 'ucb1', 2, ['mul:x6', 'mul:x7'], undefined, now);
+    expect(summaries[0]!.tag).toBe('mul:x7');
+    expect(summaries[0]!.retentionDue).toBe(true);
   });
 });

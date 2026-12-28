@@ -42,19 +42,64 @@ export function MethodsDrawer({
 }: MethodsDrawerProps) {
   const open = attempt !== null;
   const scrimRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    const scrollY = window.scrollY;
     const prevHtmlOverflow = document.documentElement.style.overflow;
     const prevBodyOverflow = document.body.style.overflow;
+    const prevBodyPosition = document.body.style.position;
+    const prevBodyTop = document.body.style.top;
+    const prevBodyLeft = document.body.style.left;
+    const prevBodyRight = document.body.style.right;
+
     document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
+    document.body.style.position = 'fixed';
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.left = '0';
+    document.body.style.right = '0';
+
     const scrimEl = scrimRef.current;
+    const panelEl = panelRef.current;
     const blockScroll = (e: Event) => {
       e.preventDefault();
     };
+    const guardPanelWheel = (e: WheelEvent) => {
+      if (!panelEl) return;
+      if (panelEl.scrollHeight <= panelEl.clientHeight + 1) {
+        e.preventDefault();
+        return;
+      }
+      const atTop = panelEl.scrollTop <= 0 && e.deltaY < 0;
+      const atBottom =
+        panelEl.scrollTop + panelEl.clientHeight >= panelEl.scrollHeight - 1 && e.deltaY > 0;
+      if (atTop || atBottom) {
+        e.preventDefault();
+      }
+    };
+
     scrimEl?.addEventListener('wheel', blockScroll, { passive: false });
     scrimEl?.addEventListener('touchmove', blockScroll, { passive: false });
+    panelEl?.addEventListener('wheel', guardPanelWheel, { passive: false });
+
+    return () => {
+      scrimEl?.removeEventListener('wheel', blockScroll);
+      scrimEl?.removeEventListener('touchmove', blockScroll);
+      panelEl?.removeEventListener('wheel', guardPanelWheel);
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.body.style.position = prevBodyPosition;
+      document.body.style.top = prevBodyTop;
+      document.body.style.left = prevBodyLeft;
+      document.body.style.right = prevBodyRight;
+      window.scrollTo(0, scrollY);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -70,10 +115,6 @@ export function MethodsDrawer({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      scrimEl?.removeEventListener('wheel', blockScroll);
-      scrimEl?.removeEventListener('touchmove', blockScroll);
-      document.documentElement.style.overflow = prevHtmlOverflow;
-      document.body.style.overflow = prevBodyOverflow;
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open, onClose, onStep]);
@@ -95,6 +136,7 @@ export function MethodsDrawer({
         aria-hidden={!open}
       />
       <aside
+        ref={panelRef}
         className={`drawer-panel ${open ? 'drawer-panel--open' : ''}`}
         role="dialog"
         aria-modal="true"

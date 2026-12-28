@@ -1,4 +1,4 @@
-import { computeFatigueSplits, STALL_MULTIPLIER, median } from './analytics';
+import { computeFatigueSplits, computeStallBaselineMs, STALL_MULTIPLIER, median } from './analytics';
 import { MIN_SAMPLES_FOR_STATS } from './config';
 import { makeCooldownBuffer, pushCooldown, type CooldownBuffer } from './generators';
 import { answersEqual, isValidAnswerPrefix, serializeRational } from './rational';
@@ -63,7 +63,11 @@ export interface TransitionEffect {
 }
 
 export interface TransitionContext {
-  readonly nextQuestion: (cooldown: CooldownBuffer, index: number) => Question | null;
+  readonly nextQuestion: (
+    cooldown: CooldownBuffer,
+    index: number,
+    sessionAttempts?: readonly AttemptRecord[],
+  ) => Question | null;
 }
 
 export function createSessionState(sessionId: string, config: SessionConfig): SessionState {
@@ -159,7 +163,7 @@ function advanceAfterAttempt(
     state.config.durationMs !== null ? Math.max(0, state.config.durationMs - elapsedMs) : null;
 
   const hitLimit = limit !== null && attempts.length >= limit;
-  const nextQ = hitLimit ? null : ctx.nextQuestion(state.cooldown, attempts.length);
+  const nextQ = hitLimit ? null : ctx.nextQuestion(state.cooldown, attempts.length, attempts);
 
   if (hitLimit || nextQ === null) {
     return {
@@ -235,7 +239,7 @@ export function transitionSession(
     if (state.status !== 'IDLE') {
       return { state, effects: [] };
     }
-    const firstQ = ctx.nextQuestion(state.cooldown, 0);
+    const firstQ = ctx.nextQuestion(state.cooldown, 0, state.attempts);
     if (firstQ === null) {
       return { state, effects: [] };
     }
@@ -484,6 +488,7 @@ export function finalizeSession(
   state: SessionState,
   historicalOpMedians: Partial<Record<Operation, number>>,
   historicalGlobalMedian: number | null = null,
+  historicalAttempts?: readonly AttemptRecord[],
 ): { session: SessionRecord; attempts: AttemptRecord[] } {
   const sessionSolvedVals = state.attempts
     .filter((a) => a.correct && !a.timedOut)
@@ -493,11 +498,27 @@ export function finalizeSession(
       ? Math.round(median(sessionSolvedVals))
       : null;
 
-  const stamped: AttemptRecord[] = state.attempts.map((a) => {
-    const refMedian = historicalOpMedians[a.op] ?? historicalGlobalMedian ?? sessionMedian;
-    const stalled = refMedian !== null ? a.totalMs > refMedian * STALL_MULTIPLIER : false;
-    return stalled === a.stalled ? a : { ...a, stalled };
-  });
+  let stamped: AttemptRecord[];
+  if (historicalAttempts !== undefined) {
+    const pool = [...historicalAttempts, ...state.attempts];
+    const baselineCache = new Map<string, number | null>();
+    stamped = state.attempts.map((a) => {
+      const cacheKey = `${a.primaryTag}|${a.op}`;
+      let refMedian = baselineCache.get(cacheKey);
+      if (refMedian === undefined) {
+        refMedian = computeStallBaselineMs(pool, a);
+        baselineCache.set(cacheKey, refMedian);
+      }
+      const stalled = refMedian !== null ? a.totalMs > refMedian * STALL_MULTIPLIER : false;
+      return stalled === a.stalled ? a : { ...a, stalled };
+    });
+  } else {
+    stamped = state.attempts.map((a) => {
+      const refMedian = historicalOpMedians[a.op] ?? historicalGlobalMedian ?? sessionMedian;
+      const stalled = refMedian !== null ? a.totalMs > refMedian * STALL_MULTIPLIER : false;
+      return stalled === a.stalled ? a : { ...a, stalled };
+    });
+  }
 
   const correctCount = stamped.filter((a) => a.correct).length;
   const timeoutCount = stamped.filter((a) => a.timedOut).length;

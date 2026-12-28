@@ -148,10 +148,13 @@ export function HistoryView({
 
   const handleExportAnki = () => {
     const { tsv, cardCount } = buildAnkiTsv(attempts, preferences.starredMethods);
-    if (cardCount === 0) return;
+    if (cardCount === 0) {
+      setNotice('No weak cards to export yet \u2014 only misses, stalls, wrong tries, and above-par solves are exported.');
+      return;
+    }
     const stamp = new Date().toISOString().slice(0, 10);
     triggerFileDownload(`zetalens-anki-${stamp}.tsv`, tsv, 'text/tab-separated-values;charset=utf-8');
-    setNotice(`Exported ${cardCount} Anki cards (File \u2192 Import in Anki).`);
+    setNotice(`Exported ${cardCount} weak Anki ${cardCount === 1 ? 'card' : 'cards'} (misses, stalls & slow solves) \u2014 File \u2192 Import in Anki.`);
   };
 
   return (
@@ -202,6 +205,7 @@ export function HistoryView({
             ['quant_80_in_8', '80-in-8'],
             ['adaptive_bandit', 'Adaptive'],
             ['pattern_drill', 'Drill'],
+            ['replay_slowest', 'Replay Slowest'],
           ] as const).map(([id, label]) => (
             <button
               key={id}

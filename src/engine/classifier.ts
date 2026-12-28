@@ -113,6 +113,12 @@ export const QUANT_DRILL_PATTERNS: readonly PatternTag[] = [
   'quant:missing_op',
 ];
 
+const QUANT_PATTERN_SET = new Set<PatternTag>([...QUANT_DRILL_PATTERNS, 'quant:near_square']);
+
+export function isQuantPattern(tag: PatternTag): boolean {
+  return tag.startsWith('quant:') || QUANT_PATTERN_SET.has(tag);
+}
+
 export const DEFAULT_BANDIT_ARMS: readonly PatternTag[] = [
   ...CLASSIC_PRIMARY_PATTERNS,
   ...QUANT_DRILL_PATTERNS,

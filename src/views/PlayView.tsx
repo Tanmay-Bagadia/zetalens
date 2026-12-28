@@ -208,7 +208,13 @@ export function PlayView({
           onStart();
           return;
         }
-        if (isDeliberate && (e.key === 'h' || e.key === 'H')) {
+        if (
+          isDeliberate &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          (e.key === 'h' || e.key === 'H')
+        ) {
           e.preventDefault();
           setShowHint((prev) => {
             if (!prev) onMarkHintUsed();
@@ -703,7 +709,16 @@ export function PlayView({
                             e.currentTarget.value = '';
                             return;
                           }
-                          const val = e.target.value;
+                          const normalized = e.target.value.replace(/\u2212/g, '-');
+                          const allowed = currentQuestion.integerOnly
+                            ? /[^0-9-]/g
+                            : /[^0-9./-]/g;
+                          const val = normalized.replace(allowed, '');
+                          if (val === sessionState.input) {
+                            e.currentTarget.value = sessionState.input;
+                            keyKindRef.current = 'insert';
+                            return;
+                          }
                           const kind = val.length === 0 ? 'clear' : keyKindRef.current;
                           onKeystroke(val, kind);
                           keyKindRef.current = 'insert';
@@ -742,6 +757,9 @@ export function PlayView({
                               if (!prev) onMarkHintUsed();
                               return !prev;
                             });
+                            if (!suppressOsKeyboard) {
+                              inputRef.current?.focus();
+                            }
                           }}
                         >
                           {showHint ? 'Hide method' : 'Show method (H)'}
@@ -760,22 +778,37 @@ export function PlayView({
                         {PATTERN_LABELS[sessionState.currentQuestion.primaryTag]}
                       </span>
                     </div>
-                    {showHint && hintMethods[0] && (
-                      <div className="method-card" style={{ marginTop: '10px' }}>
-                        <div className="method-name" style={{ fontSize: '0.875rem' }}>
-                          {hintMethods[0].name}
-                        </div>
-                        <p className="method-summary">{hintMethods[0].summary}</p>
-                        <ol className="method-steps">
-                          {hintMethods[0].steps.slice(0, 2).map((s, idx) => (
-                            <li key={idx} className="method-step">
-                              <span className="method-step-label">{s.label}</span>
-                              <span className="method-step-expr">{s.expression}</span>
+                    {showHint && hintMethods[0] && (() => {
+                      const hintMethod = hintMethods[0];
+                      const hintSteps =
+                        hintMethod.steps.length > 1 ? hintMethod.steps.slice(0, -1) : [];
+                      const finalLabel =
+                        hintMethod.steps[hintMethod.steps.length - 1]?.label;
+                      return (
+                        <div className="method-card" style={{ marginTop: '10px' }}>
+                          <div className="method-name" style={{ fontSize: '0.875rem' }}>
+                            {hintMethod.name}
+                          </div>
+                          <p className="method-summary">{hintMethod.summary}</p>
+                          <ol className="method-steps">
+                            {hintSteps.map((s, idx) => (
+                              <li key={idx} className="method-step">
+                                <span className="method-step-label">{s.label}</span>
+                                <span className="method-step-expr">{s.expression}</span>
+                              </li>
+                            ))}
+                            <li className="method-step">
+                              <span className="method-step-label">
+                                {finalLabel ? `${finalLabel} (your turn)` : 'Final step'}
+                              </span>
+                              <span className="method-step-expr muted">
+                                Finish the final step to solve
+                              </span>
                             </li>
-                          ))}
-                        </ol>
-                      </div>
-                    )}
+                          </ol>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </>

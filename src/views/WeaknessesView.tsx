@@ -109,16 +109,30 @@ export function WeaknessesView({
 
   const handleExportAnki = () => {
     const { tsv, cardCount } = buildAnkiTsv(scopedAttempts, starredMethods);
-    if (cardCount === 0) return;
+    if (cardCount === 0) {
+      setNotice('No weak cards to export yet \u2014 only misses, stalls, wrong tries, and above-par solves are exported.');
+      return;
+    }
     const stamp = new Date().toISOString().slice(0, 10);
     triggerFileDownload(`zetalens-anki-${stamp}.tsv`, tsv, 'text/tab-separated-values;charset=utf-8');
-    setNotice(`Exported ${cardCount} Anki cards (File \u2192 Import in Anki).`);
+    setNotice(`Exported ${cardCount} weak Anki ${cardCount === 1 ? 'card' : 'cards'} (misses, stalls & slow solves) \u2014 File \u2192 Import in Anki.`);
   };
 
-  const activeSummaries = useMemo(
-    () => summaries.filter((s) => s.count > 0).slice(0, 12),
+  const dueSummaries = useMemo(
+    () =>
+      summaries
+        .filter((s) => s.count > 0 && s.retentionDue)
+        .sort((a, b) => (a.retrievability ?? 1) - (b.retrievability ?? 1)),
     [summaries],
   );
+
+  const activeSummaries = useMemo(() => {
+    const practiced = summaries.filter((s) => s.count > 0);
+    const top = practiced.slice(0, 12);
+    const topTags = new Set(top.map((s) => s.tag));
+    const extraDue = dueSummaries.filter((s) => !topTags.has(s.tag));
+    return [...top, ...extraDue];
+  }, [summaries, dueSummaries]);
 
   const maxShare = Math.max(1, ...activeSummaries.map((s) => s.banditShare));
 
@@ -158,6 +172,7 @@ export function WeaknessesView({
               <option value="quant_80_in_8">80-in-8</option>
               <option value="adaptive_bandit">Adaptive Drill</option>
               <option value="pattern_drill">Pattern Drill</option>
+              <option value="replay_slowest">Replay Slowest</option>
             </select>
           )}
           <button type="button" className="btn btn--primary" onClick={onStartAutoBandit}>
@@ -331,6 +346,27 @@ export function WeaknessesView({
                   </div>
                 )}
 
+                {dueSummaries.length > 0 && (
+                  <div className="due-review-bar" role="region" aria-label="Skills due for review">
+                    <span className="muted" style={{ fontSize: '0.75rem', fontWeight: 500 }}>
+                      Due for review:
+                    </span>
+                    <div className="toolbar-inline" style={{ gap: '6px' }}>
+                      {dueSummaries.map((row) => (
+                        <button
+                          key={row.tag}
+                          type="button"
+                          className="pill mono"
+                          style={{ fontSize: '0.75rem', color: 'var(--warn-text)' }}
+                          onClick={() => onDrillPattern(row.tag)}
+                        >
+                          {row.label} {'\u00b7'} {Math.round(row.daysSinceLast ?? 0)}d
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="table-scroll-hint muted" aria-hidden="true">
                   Swipe table {'\u2192'}
                 </div>
@@ -346,12 +382,22 @@ export function WeaknessesView({
                         </th>
                         <th className="num">Time lost / 2m</th>
                         <th className="num">Mistakes</th>
+                        {advancedOpen && <th className="num">Retention</th>}
                         {advancedOpen && <th>Drill share</th>}
                         <th style={{ textAlign: 'right' }}>Action</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {activeSummaries.map((row) => (
+                      {activeSummaries.map((row) => {
+                        const ageLabel =
+                          row.daysSinceLast === null
+                            ? '\u2014'
+                            : row.daysSinceLast < 0.5
+                              ? 'Today'
+                              : row.daysSinceLast < 1.5
+                                ? '1d'
+                                : `${Math.round(row.daysSinceLast)}d`;
+                        return (
                         <tr key={row.tag}>
                           <td>
                             {row.label}
@@ -385,6 +431,20 @@ export function WeaknessesView({
                             {Math.round(row.mistakeRate * 100)}%
                           </td>
                           {advancedOpen && (
+                            <td
+                              className={`num ${row.retentionDue ? 'warn-text' : 'muted'}`}
+                              title={
+                                row.retrievability !== null && row.daysSinceLast !== null
+                                  ? `Estimated retention ${Math.round(row.retrievability * 100)}% · last practiced ${ageLabel === 'Today' ? 'today' : `${ageLabel} ago`}`
+                                  : 'No attempts yet'
+                              }
+                            >
+                              {row.retrievability !== null
+                                ? `${Math.round(row.retrievability * 100)}% \u00b7 ${ageLabel}`
+                                : '\u2014'}
+                            </td>
+                          )}
+                          {advancedOpen && (
                             <td>
                               <span className="share-bar-track" aria-hidden="true">
                                 <span
@@ -410,7 +470,8 @@ export function WeaknessesView({
                             </button>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

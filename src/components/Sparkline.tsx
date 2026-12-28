@@ -46,11 +46,15 @@ export function Sparkline({
 
   const width = 760;
   const padL = 48;
-  const padR = 16;
+  const padR = 24;
   const padT = 18;
   const padB = 26;
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
+  const maxLabelChars = Math.max(...points.map((p) => p.label.length));
+  const maxVisibleLabels = maxLabelChars >= 9 ? 6 : 8;
+  const labelStep =
+    points.length <= maxVisibleLabels ? 1 : Math.ceil(points.length / maxVisibleLabels);
 
   const vals = points.map((p) => p.value);
   if (referenceLine !== undefined) {
@@ -172,11 +176,21 @@ export function Sparkline({
                 onMouseEnter={() => setHoverIdx(i)}
                 style={{ cursor: 'crosshair' }}
               />
-              {(points.length <= 10 || i === 0 || i === points.length - 1 || i % Math.ceil(points.length / 6) === 0) && (
+              {(i === 0 ||
+                i === points.length - 1 ||
+                (i % labelStep === 0 && points.length - 1 - i >= Math.ceil(labelStep * 0.6))) && (
                 <text
                   x={cx}
                   y={height - 6}
-                  textAnchor="middle"
+                  textAnchor={
+                    points.length === 1
+                      ? 'middle'
+                      : i === 0
+                        ? 'start'
+                        : i === points.length - 1
+                          ? 'end'
+                          : 'middle'
+                  }
                   fill="var(--ink-muted)"
                   fontSize="10"
                   fontFamily="var(--font-mono)"

@@ -120,7 +120,11 @@ export function useSessionController({
 
   const makeCtx = useCallback(
     (activeConfig: SessionConfig): TransitionContext => ({
-      nextQuestion: (cooldown: CooldownBuffer, index: number) => {
+      nextQuestion: (
+        cooldown: CooldownBuffer,
+        index: number,
+        sessionAttempts: readonly AttemptRecord[] = [],
+      ) => {
         const rng = rngRef.current;
         if (activeConfig.mode === 'classic') {
           return generateClassicQuestion(activeConfig.classicBounds, rng, cooldown, 'classic');
@@ -132,8 +136,12 @@ export function useSessionController({
           return generate80In8Question(rng, cooldown, activeConfig.choiceMode);
         }
         if (activeConfig.mode === 'adaptive_bandit') {
+          const liveAttempts =
+            sessionAttempts.length > 0
+              ? [...attemptsRef.current, ...sessionAttempts]
+              : attemptsRef.current;
           const arm = selectBanditArm(
-            attemptsRef.current,
+            liveAttempts,
             activeConfig.banditPolicy,
             rng,
             undefined,
@@ -161,7 +169,12 @@ export function useSessionController({
         setLastReport(null);
         return;
       }
-      const finalized = finalizeSession(nextState, opMediansRef.current, globalMedianRef.current);
+      const finalized = finalizeSession(
+        nextState,
+        opMediansRef.current,
+        globalMedianRef.current,
+        attemptsRef.current,
+      );
       setLastReport(finalized);
       void onCompleteRef.current(finalized.session, finalized.attempts);
     },

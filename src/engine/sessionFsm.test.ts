@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { formatCanonical, fromInt } from './rational';
+import { selectBanditArm } from './bandit';
+import { formatCanonical, fromInt, serializeRational } from './rational';
+import { createSeededRng } from './rng';
 import {
   createSessionState,
   finalizeSession,
@@ -8,6 +10,8 @@ import {
 } from './sessionFsm';
 import {
   DEFAULT_CLASSIC_BOUNDS,
+  type AttemptRecord,
+  type PatternTag,
   type Question,
   type SessionConfig,
 } from './types';
@@ -214,5 +218,195 @@ describe('sessionFsm telemetry and safety guards', () => {
     // With an empirical personal median (e.g. 2000ms), 6000ms > 1.8 * 2000ms -> stalled
     const { attempts: withMed } = finalizeSession(s, { mul: 2000 }, 2000);
     expect(withMed[0]!.stalled).toBe(true);
+  });
+
+  it('passes live in-session attempts to nextQuestion so UCB1 rotates off a due arm', () => {
+    const DAY = 86_400_000;
+    const now = 30 * DAY;
+    const arms: PatternTag[] = ['div:by5', 'mul:x8', 'add:carry_10'];
+    const history: AttemptRecord[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      history.push({
+        id: `h-d5-${i}`,
+        sessionId: 'hist',
+        index: i,
+        timestamp: now - 10 * DAY - i * 1000,
+        mode: 'classic',
+        op: 'div',
+        kind: 'standard',
+        display: '50 ÷ 5',
+        canonicalKey: 'div|standard|50/1|5/1|10/1',
+        left: serializeRational(fromInt(50)),
+        right: serializeRational(fromInt(5)),
+        eqResult: serializeRational(fromInt(10)),
+        answer: serializeRational(fromInt(10)),
+        integerOnly: true,
+        acceptedForms: ['10'],
+        patternTags: ['div:by5'],
+        primaryTag: 'div:by5',
+        elapsedInSessionMs: i * 1000,
+        totalMs: 1200,
+        thinkMs: 900,
+        typeMs: 300,
+        wrongAttempts: [],
+        correct: true,
+        timedOut: false,
+        stalled: false,
+        hintUsed: false,
+        backspaceCount: 0,
+      });
+      history.push({
+        id: `h-m8-${i}`,
+        sessionId: 'hist',
+        index: i,
+        timestamp: now - i * 1000,
+        mode: 'classic',
+        op: 'mul',
+        kind: 'standard',
+        display: '8 × 7',
+        canonicalKey: 'mul|standard|8/1|7/1|56/1',
+        left: serializeRational(fromInt(8)),
+        right: serializeRational(fromInt(7)),
+        eqResult: serializeRational(fromInt(56)),
+        answer: serializeRational(fromInt(56)),
+        integerOnly: true,
+        acceptedForms: ['56'],
+        patternTags: ['mul:x8'],
+        primaryTag: 'mul:x8',
+        elapsedInSessionMs: i * 1000,
+        totalMs: 1200,
+        thinkMs: 900,
+        typeMs: 300,
+        wrongAttempts: [],
+        correct: true,
+        timedOut: false,
+        stalled: false,
+        hintUsed: false,
+        backspaceCount: 0,
+      });
+      history.push({
+        id: `h-a10-${i}`,
+        sessionId: 'hist',
+        index: i,
+        timestamp: now - i * 1000,
+        mode: 'classic',
+        op: 'add',
+        kind: 'standard',
+        display: '18 + 7',
+        canonicalKey: 'add|standard|18/1|7/1|25/1',
+        left: serializeRational(fromInt(18)),
+        right: serializeRational(fromInt(7)),
+        eqResult: serializeRational(fromInt(25)),
+        answer: serializeRational(fromInt(25)),
+        integerOnly: true,
+        acceptedForms: ['25'],
+        patternTags: ['add:carry_10'],
+        primaryTag: 'add:carry_10',
+        elapsedInSessionMs: i * 1000,
+        totalMs: 1200,
+        thinkMs: 900,
+        typeMs: 300,
+        wrongAttempts: [],
+        correct: true,
+        timedOut: false,
+        stalled: false,
+        hintUsed: false,
+        backspaceCount: 0,
+      });
+    }
+
+    const rng = createSeededRng(123);
+    const chosenArms: PatternTag[] = [];
+    const observedCounts: number[] = [];
+    const adaptiveCtx: TransitionContext = {
+      nextQuestion: (_cd, idx, sessionAttempts = []) => {
+        observedCounts.push(sessionAttempts.length);
+        const arm = selectBanditArm([...history, ...sessionAttempts], 'ucb1', rng, arms, 3, undefined, now);
+        chosenArms.push(arm);
+        const q = makeFixedQuestion(`aq-${idx}`, 4, 5);
+        return { ...q, primaryTag: arm, patternTags: [arm] };
+      },
+    };
+
+    const adaptiveCfg: SessionConfig = { ...classicConfig, mode: 'adaptive_bandit', banditPolicy: 'ucb1' };
+    let s = createSessionState('s-adapt', adaptiveCfg);
+    s = transitionSession(s, { type: 'START', nowMs: 0, wallNowMs: now }, adaptiveCtx).state;
+    // Complete Q1 cleanly -> Q2 MUST see sessionAttempts.length === 1 and rotate off due div:by5
+    s = transitionSession(s, { type: 'KEYSTROKE', value: '20', inputKind: 'insert', nowMs: 900, wallNowMs: now + 900 }, adaptiveCtx).state;
+    expect(observedCounts).toEqual([0, 1]);
+    expect(chosenArms[0]).toBe('div:by5');
+    expect(chosenArms[1]).not.toBe('div:by5');
+  });
+
+  it('scopes stall detection by Classic vs Quant tier when historicalAttempts are passed', () => {
+    const fastClassicMul: AttemptRecord[] = Array.from({ length: 10 }, (_, i) => ({
+      id: `cm-${i}`,
+      sessionId: 'classic-hist',
+      index: i,
+      timestamp: 1000 + i,
+      mode: 'classic',
+      op: 'mul',
+      kind: 'standard',
+      display: '3 × 8',
+      canonicalKey: 'mul|standard|3/1|8/1|24/1',
+      left: serializeRational(fromInt(3)),
+      right: serializeRational(fromInt(8)),
+      eqResult: serializeRational(fromInt(24)),
+      answer: serializeRational(fromInt(24)),
+      integerOnly: true,
+      acceptedForms: ['24'],
+      patternTags: ['mul:x3'],
+      primaryTag: 'mul:x3',
+      elapsedInSessionMs: i * 600,
+      totalMs: 550,
+      thinkMs: 400,
+      typeMs: 150,
+      wrongAttempts: [],
+      correct: true,
+      timedOut: false,
+      stalled: false,
+      hintUsed: false,
+      backspaceCount: 0,
+    }));
+
+    const missingOpQ: Question = {
+      id: 'mo-1',
+      canonicalKey: 'mul|missing_left|4/1|57/1|228/1',
+      mode: 'pattern_drill',
+      op: 'mul',
+      kind: 'missing_left',
+      left: fromInt(4),
+      right: fromInt(57),
+      eqResult: fromInt(228),
+      answer: fromInt(4),
+      integerOnly: true,
+      display: '? × 57 = 228',
+      acceptedForms: ['4'],
+      patternTags: ['quant:missing_op'],
+      primaryTag: 'quant:missing_op',
+    };
+    const ctx = makeCtx([missingOpQ]);
+    let s = createSessionState('s-mo', { ...classicConfig, mode: 'pattern_drill', targetPattern: 'quant:missing_op' });
+    s = transitionSession(s, { type: 'START', nowMs: 0, wallNowMs: 5000 }, ctx).state;
+    // 1120ms is > 1.8 * 550ms Classic median, but MUST NOT be flagged as a stall for Quant missing_op
+    s = transitionSession(s, { type: 'KEYSTROKE', value: '4', inputKind: 'insert', nowMs: 1120, wallNowMs: 6120 }, ctx).state;
+    const { attempts: unscoped } = finalizeSession(s, { mul: 550 }, 550, fastClassicMul);
+    expect(unscoped[0]!.stalled).toBe(false);
+
+    // With 5 fast Quant missing_op solves (~1000ms), a 2500ms solve (> 1.8 * 1000ms) IS flagged as a stall
+    const fastMissingOps: AttemptRecord[] = Array.from({ length: 5 }, (_, i) => ({
+      ...unscoped[0]!,
+      id: `mo-h-${i}`,
+      timestamp: 2000 + i,
+      totalMs: 1000,
+      thinkMs: 800,
+      typeMs: 200,
+      stalled: false,
+    }));
+    let sSlow = createSessionState('s-mo-slow', { ...classicConfig, mode: 'pattern_drill', targetPattern: 'quant:missing_op' });
+    sSlow = transitionSession(sSlow, { type: 'START', nowMs: 0, wallNowMs: 9000 }, ctx).state;
+    sSlow = transitionSession(sSlow, { type: 'KEYSTROKE', value: '4', inputKind: 'insert', nowMs: 2500, wallNowMs: 11_500 }, ctx).state;
+    const { attempts: slowRes } = finalizeSession(sSlow, { mul: 550 }, 550, [...fastClassicMul, ...fastMissingOps]);
+    expect(slowRes[0]!.stalled).toBe(true);
   });
 });
