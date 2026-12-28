@@ -13,7 +13,7 @@ interface TopBarProps {
 
 const NAV_ITEMS: readonly { id: ViewId; label: string }[] = [
   { id: 'play', label: 'Play' },
-  { id: 'weaknesses', label: 'Weaknesses' },
+  { id: 'weaknesses', label: 'Analytics' },
   { id: 'history', label: 'History' },
 ];
 

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { computePatternParMs } from '../engine/analytics';
+import { formatDeltaSpeed, formatSpeed } from '../engine/benchmarks';
 import { deserializeRational, formatDisplay } from '../engine/rational';
 import type { AttemptRecord } from '../engine/types';
 
@@ -74,7 +75,7 @@ export function QuestionTable({
             <th className="num">{renderSort('totalMs', 'Total')}</th>
             <th className="num">{renderSort('thinkMs', 'Think')}</th>
             <th className="num">{renderSort('typeMs', 'Type')}</th>
-            <th className="num">{renderSort('delta', 'vs Par')}</th>
+            <th className="num">{renderSort('delta', 'vs Target')}</th>
             <th>Wrong tries</th>
             <th>Status</th>
           </tr>
@@ -108,11 +109,14 @@ export function QuestionTable({
                 <td className="mono muted">{a.index + 1}</td>
                 <td className="mono">{a.display}</td>
                 <td className="num">{ans}</td>
-                <td className="num">{a.totalMs}ms</td>
-                <td className="num muted">{a.thinkMs}ms</td>
-                <td className="num muted">{a.typeMs}ms</td>
-                <td className={`num ${deltaMs <= 0 ? 'good-text' : deltaMs > 800 ? 'bad-text' : 'warn-text'}`}>
-                  {deltaMs > 0 ? `+${deltaMs}` : `${deltaMs}`}ms
+                <td className="num" title={`${a.totalMs}ms`}>{formatSpeed(a.totalMs)}</td>
+                <td className="num muted" title={`${a.thinkMs}ms`}>{formatSpeed(a.thinkMs)}</td>
+                <td className="num muted" title={`${a.typeMs}ms`}>{formatSpeed(a.typeMs)}</td>
+                <td
+                  className={`num ${deltaMs <= 0 ? 'good-text' : deltaMs > 800 ? 'bad-text' : 'warn-text'}`}
+                  title={`${deltaMs > 0 ? `+${deltaMs}` : `${deltaMs}`}ms vs target`}
+                >
+                  {formatDeltaSpeed(deltaMs)}
                 </td>
                 <td className="mono bad-text" style={{ fontSize: '0.8125rem' }}>
                   {a.wrongAttempts.length > 0 ? a.wrongAttempts.join(', ') : <span className="muted">—</span>}

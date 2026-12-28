@@ -1,4 +1,10 @@
 import { useMemo, useState } from 'react';
+import {
+  CATEGORY_BENCHMARKS,
+  buildSessionDiagnosis,
+  evaluateSessionBenchmark,
+  formatSpeed,
+} from '../engine/benchmarks';
 import type { AttemptRecord, PatternTag, SessionRecord } from '../engine/types';
 import { buildSessionMarkdown, formatModeLabel, triggerFileDownload } from '../storage/exportImport';
 import { DownloadIcon } from './Icons';
@@ -13,6 +19,7 @@ interface SessionReportProps {
   starredMethods: Record<string, string>;
   onToggleStar: (patternKey: string, methodId: string) => void;
   onPlayAgain?: () => void;
+  onChangeMode?: () => void;
   onReplaySlowest?: () => void;
   onDrillPattern?: (tag: PatternTag) => void;
   onBack?: () => void;
@@ -25,6 +32,7 @@ export function SessionReport({
   starredMethods,
   onToggleStar,
   onPlayAgain,
+  onChangeMode,
   onReplaySlowest,
   onDrillPattern,
   onBack,
@@ -41,12 +49,19 @@ export function SessionReport({
   const thinkPct = Math.round((session.medianThinkMs / totalSplit) * 100);
   const typePct = 100 - thinkPct;
 
+  const benchmark = useMemo(() => evaluateSessionBenchmark(session), [session]);
+  const benchmarkDef = benchmark ? CATEGORY_BENCHMARKS[benchmark.category] : null;
+  const diagnosis = useMemo(
+    () => buildSessionDiagnosis(session, attempts, historicalAttempts),
+    [session, attempts, historicalAttempts],
+  );
+
   const sparkPoints: SparkPoint[] = useMemo(
     () =>
       session.fatigueSplits.map((b) => ({
         label: `${b.startSec}–${b.endSec}s`,
         value: b.solvesPerMin,
-        detail: `${b.solvesPerMin}/min (${b.correctCount} solved, ${b.medianTotalMs}ms median, ${b.stallCount} stalls)`,
+        detail: `${b.solvesPerMin}/min (${b.correctCount} solved, ${formatSpeed(b.medianTotalMs)} median, ${b.stallCount} stalls)`,
       })),
     [session.fatigueSplits],
   );
@@ -63,6 +78,14 @@ export function SessionReport({
     const next = attempts[nextIdx];
     if (next) setSelectedId(next.id);
   };
+
+  const tierTextClass = benchmark
+    ? benchmark.tier.tone === 'good'
+      ? 'good-text'
+      : benchmark.tier.tone === 'warn'
+        ? 'warn-text'
+        : 'bad-text'
+    : '';
 
   return (
     <main className="page-shell page-shell--report">
@@ -88,6 +111,16 @@ export function SessionReport({
               Replay slowest
             </button>
           )}
+          {onChangeMode && (
+            <button
+              type="button"
+              className="btn"
+              onClick={onChangeMode}
+              title="Back to mode and duration setup"
+            >
+              New sprint
+            </button>
+          )}
           {onPlayAgain && (
             <button type="button" className="btn btn--primary" onClick={onPlayAgain}>
               Play again
@@ -110,9 +143,13 @@ export function SessionReport({
         </div>
 
         <div className="summary-item">
-          <span className="summary-label">Median latency</span>
-          <span className="summary-value">{session.medianTotalMs}ms</span>
-          <span className="summary-sub">mean {session.meanTotalMs}ms</span>
+          <span className="summary-label">Median speed</span>
+          <span className="summary-value" title={`${session.medianTotalMs}ms`}>
+            {formatSpeed(session.medianTotalMs)}
+          </span>
+          <span className="summary-sub" title={`${session.meanTotalMs}ms`}>
+            mean {formatSpeed(session.meanTotalMs)}
+          </span>
         </div>
 
         <div className="summary-item">
@@ -121,7 +158,7 @@ export function SessionReport({
             {thinkPct}% / {typePct}%
           </span>
           <span className="summary-sub">
-            {session.medianThinkMs}ms / {session.medianTypeMs}ms
+            {formatSpeed(session.medianThinkMs)} / {formatSpeed(session.medianTypeMs)}
           </span>
           <div className="split-bar" aria-hidden="true">
             <div className="split-bar-think" style={{ width: `${thinkPct}%` }} />
@@ -138,6 +175,110 @@ export function SessionReport({
             {attempts.filter((a) => a.wrongAttempts.length > 0).length} corrected
           </span>
         </div>
+      </section>
+
+      {benchmark && benchmarkDef && (
+        <section className="benchmark-strip" aria-label="Interview benchmark">
+          <div className="benchmark-strip-head">
+            <div className="toolbar-inline" style={{ gap: '10px' }}>
+              <span className={`tier-label-chip ${tierTextClass}`}>
+                <span
+                  className="status-dot"
+                  style={{
+                    background:
+                      benchmark.tier.tone === 'good'
+                        ? 'var(--good)'
+                        : benchmark.tier.tone === 'warn'
+                          ? 'var(--warn)'
+                          : 'var(--bad)',
+                  }}
+                />
+                {benchmark.tier.label}
+              </span>
+              <span className="mono" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
+                {benchmark.score} {benchmarkDef.unit}
+              </span>
+              {benchmark.isExtrapolated && session.config.durationMs !== null && (
+                <span className="muted" style={{ fontSize: '0.75rem' }}>
+                  (projected to 120s from {Math.round(session.config.durationMs / 1000)}s)
+                </span>
+              )}
+              {benchmark.isCustomBounds && (
+                <span className="muted" style={{ fontSize: '0.75rem' }}>
+                  (custom ranges)
+                </span>
+              )}
+            </div>
+            <span className="muted" style={{ fontSize: '0.8125rem' }}>
+              {benchmark.nextTier
+                ? `+${benchmark.pointsToNext} ${benchmarkDef.unit} to ${benchmark.nextTier.label} (${benchmark.nextTier.minScore}+)`
+                : 'Top-tier interview pace'}
+            </span>
+          </div>
+
+          <div className="tier-bar-wrap" aria-hidden="true">
+            <div className="tier-bar">
+              <div className="tier-bar-fill" style={{ width: `${benchmark.progressPct}%` }} />
+              {benchmarkDef.ticks.map((tick) => {
+                const leftPct = Math.max(
+                  0,
+                  Math.min(100, ((tick - benchmarkDef.scaleMin) / (benchmarkDef.scaleMax - benchmarkDef.scaleMin)) * 100),
+                );
+                return (
+                  <span
+                    key={tick}
+                    className="tier-tick"
+                    style={{ left: `${leftPct}%` }}
+                  />
+                );
+              })}
+              <span
+                className="tier-marker"
+                style={{
+                  left: `${benchmark.progressPct}%`,
+                  background:
+                    benchmark.tier.tone === 'good'
+                      ? 'var(--good)'
+                      : benchmark.tier.tone === 'warn'
+                        ? 'var(--warn)'
+                        : 'var(--bad)',
+                }}
+              />
+            </div>
+            <div className="tier-tick-labels mono muted">
+              {benchmarkDef.ticks.map((tick) => {
+                const leftPct = Math.max(
+                  0,
+                  Math.min(100, ((tick - benchmarkDef.scaleMin) / (benchmarkDef.scaleMax - benchmarkDef.scaleMin)) * 100),
+                );
+                return (
+                  <span
+                    key={tick}
+                    style={{ left: `${leftPct}%` }}
+                  >
+                    {tick}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+          <div className="muted" style={{ fontSize: '0.75rem' }}>
+            {benchmark.tier.note}
+          </div>
+        </section>
+      )}
+
+      <section className="diagnosis-bar" aria-label="Session takeaway">
+        <p className="diagnosis-text">{diagnosis.summary}</p>
+        {onDrillPattern && diagnosis.weakestTag && diagnosis.weakestLabel && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => onDrillPattern(diagnosis.weakestTag!)}
+          >
+            Drill {diagnosis.weakestLabel}
+          </button>
+        )}
       </section>
 
       <section className="section-block">

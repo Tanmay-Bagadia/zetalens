@@ -89,25 +89,12 @@ RUNNING (Zero-Chrome Focus Mode — top bar & pills fade to opacity 0):
   - Action row: `Play again`, `Replay slowest`, `Export Markdown`.
   - Sortable hairline-ruled per-question table: Question, Answer, Total, Think, Type, vs Par, Wrong tries, Status. Clicking any row opens the Methods slide-over drawer.
 
-### 2. Weaknesses (`max-width: 1040px`)
+### 2. Analytics (`max-width: 1040px`)
 
-```text
-┌──────────────────────────────────────────────────────────────────────┐
-│ ◉ ZetaLens       Play   Weaknesses   History                  [☾]   │
-├──────────────────────────────────────────────────────────────────────┤
-│ Weaknesses     [All modes ▾]   Bandit: [UCB1] Thompson   [Start drill]│
-│                                                                      │
-│ Costliest patterns (seconds lost per 120s game)                      │
-│ ──────────────────────────────────────────────────────────────────── │
-│ Pattern               Count   Median    Par   Lost/120s  Share  Act  │
-│ Multiplication ×8        41   3,120ms 1,850ms    5.4s   ████   Drill │
-│ Sub 2-borrow             28   3,680ms 2,100ms    4.9s   ███▌   Drill │
-│                                                                      │
-│ Operation & factor heatmap                                           │
-│ [Multiplication]  Division  Subtraction  Addition  Quant             │
-│ (clean hairline grid with exact median ms per cell; click to drill)  │
-└──────────────────────────────────────────────────────────────────────┘
-```
+Clean 3-tab layout (`Overview`, `Benchmarks`, `Heatmaps`):
+- **Overview:** Interview readiness strip (`Classic 120s`, `Quant Sprint 120s`, `80-in-8 Net`), plain-English key takeaways, simplified Slowest Patterns table in human-readable seconds, and a collapsible `Adaptive settings` bar (`UCB1` / `Thompson`, `Window`, and `Drill share`).
+- **Benchmarks:** Category score tier table (`Building` → `Elite`) highlighting the user's personal best, plus a trading & quant firm interview reference table (`Optiver`, `Jane Street`, `IMC`, `Flow Traders`, `Citadel`, `SIG`, `Akuna`, `DRW / HRT`) with live status.
+- **Heatmaps:** Operation & factor grids (`Multiplication`, `Division`, `Subtraction`, `Addition`, `Quant`) formatted in seconds (`2.15s` / `Miss`) with click-to-drill cells.
 
 ### 3. History (`max-width: 1040px`)
 

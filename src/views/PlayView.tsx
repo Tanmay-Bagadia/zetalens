@@ -28,6 +28,7 @@ interface PlayViewProps {
   onReset: (override?: SessionConfig) => void;
   onKeystroke: (value: string, inputKind: 'insert' | 'delete' | 'clear') => void;
   onSubmit: (raw?: string) => void;
+  onFinish: () => void;
   onAbort: () => void;
   onMarkHintUsed: () => void;
   onReplaySlowest: () => void;
@@ -59,6 +60,7 @@ export function PlayView({
   onReset,
   onKeystroke,
   onSubmit,
+  onFinish,
   onAbort,
   onMarkHintUsed,
   onReplaySlowest,
@@ -75,6 +77,8 @@ export function PlayView({
 
   const isRunning = sessionState.status === 'RUNNING';
   const isFinished = sessionState.status === 'FINISHED' && !sessionState.aborted && lastReport !== null;
+  const isReady =
+    sessionState.status === 'IDLE' || (sessionState.status === 'FINISHED' && sessionState.aborted);
   const is80 = config.mode === 'quant_80_in_8';
   const isDeliberate =
     (config.mode === 'adaptive_bandit' || config.mode === 'pattern_drill') &&
@@ -112,7 +116,7 @@ export function PlayView({
         return;
       }
 
-      if (sessionState.status === 'IDLE') {
+      if (isReady) {
         if ((e.key === ' ' || e.key === 'Enter') && !inEditable && target?.tagName !== 'BUTTON') {
           e.preventDefault();
           onStart();
@@ -154,7 +158,7 @@ export function PlayView({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    sessionState.status,
+    isReady,
     sessionState.currentQuestion,
     isRunning,
     is80,
@@ -216,6 +220,7 @@ export function PlayView({
         starredMethods={starredMethods}
         onToggleStar={onToggleStar}
         onPlayAgain={() => onStart()}
+        onChangeMode={() => onReset()}
         onReplaySlowest={onReplaySlowest}
         onDrillPattern={onDrillPattern}
       />
@@ -237,7 +242,10 @@ export function PlayView({
           <button
             type="button"
             className={`pill ${config.mode === 'classic' ? 'pill--active' : ''}`}
-            onClick={() => selectMode('classic')}
+            onClick={(e) => {
+              if (e.detail > 0) e.currentTarget.blur();
+              selectMode('classic');
+            }}
             tabIndex={isRunning ? -1 : 0}
           >
             Classic
@@ -245,7 +253,10 @@ export function PlayView({
           <button
             type="button"
             className={`pill ${config.mode === 'quant_sprint' ? 'pill--active' : ''}`}
-            onClick={() => selectMode('quant_sprint')}
+            onClick={(e) => {
+              if (e.detail > 0) e.currentTarget.blur();
+              selectMode('quant_sprint');
+            }}
             tabIndex={isRunning ? -1 : 0}
           >
             Quant Sprint
@@ -253,7 +264,10 @@ export function PlayView({
           <button
             type="button"
             className={`pill ${config.mode === 'quant_80_in_8' ? 'pill--active' : ''}`}
-            onClick={() => selectMode('quant_80_in_8')}
+            onClick={(e) => {
+              if (e.detail > 0) e.currentTarget.blur();
+              selectMode('quant_80_in_8');
+            }}
             tabIndex={isRunning ? -1 : 0}
           >
             80-in-8
@@ -261,7 +275,10 @@ export function PlayView({
           <button
             type="button"
             className={`pill ${isAdaptiveGroup ? 'pill--active' : ''}`}
-            onClick={() => selectMode('adaptive_bandit')}
+            onClick={(e) => {
+              if (e.detail > 0) e.currentTarget.blur();
+              selectMode('adaptive_bandit');
+            }}
             tabIndex={isRunning ? -1 : 0}
           >
             Adaptive
@@ -278,7 +295,10 @@ export function PlayView({
                     key={sec}
                     type="button"
                     className={`pill mono ${active ? 'pill--active' : ''}`}
-                    onClick={() => selectDuration(sec)}
+                    onClick={(e) => {
+                      if (e.detail > 0) e.currentTarget.blur();
+                      selectDuration(sec);
+                    }}
                     tabIndex={isRunning ? -1 : 0}
                   >
                     {sec}s
@@ -443,8 +463,17 @@ export function PlayView({
                       ? `Focused drill on ${PATTERN_LABELS[config.targetPattern ?? 'mul:x8']}.`
                       : config.mode === 'replay_slowest'
                         ? 'Replaying your slowest recorded problems in order.'
-                        : 'Adaptive bandit draws from your costliest recent patterns while exploring under-sampled skills.'}
+                        : 'Adaptive drill draws from your costliest recent patterns while exploring under-sampled skills.'}
             </p>
+            {(config.mode === 'classic' || config.mode === 'quant_sprint' || config.mode === 'quant_80_in_8') && (
+              <div className="ready-benchmark mono muted">
+                {config.mode === 'classic'
+                  ? 'Classic 120s targets: 55+ Interview Ready · 70+ Top firms · 85+ Elite'
+                  : config.mode === 'quant_80_in_8'
+                    ? '80-in-8 targets: 55+ Optiver pass · 65+ Competitive · 73+ Elite'
+                    : 'Quant Sprint 120s targets: 28+ Interview Ready · 38+ Strong · 48+ Elite'}
+              </div>
+            )}
             <button type="button" className="btn btn--primary" onClick={() => onStart()}>
               Start session
             </button>
@@ -542,19 +571,30 @@ export function PlayView({
 
                 {isDeliberate && (
                   <div className="deliberate-hint">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn--ghost"
-                        onClick={() => {
-                          setShowHint((prev) => {
-                            if (!prev) onMarkHintUsed();
-                            return !prev;
-                          });
-                        }}
-                      >
-                        {showHint ? 'Hide method' : 'Show method (H)'}
-                      </button>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <div className="toolbar-inline" style={{ gap: '8px' }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn--ghost"
+                          onClick={() => {
+                            setShowHint((prev) => {
+                              if (!prev) onMarkHintUsed();
+                              return !prev;
+                            });
+                          }}
+                        >
+                          {showHint ? 'Hide method' : 'Show method (H)'}
+                        </button>
+                        {sessionState.attempts.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={onFinish}
+                          >
+                            End &amp; save
+                          </button>
+                        )}
+                      </div>
                       <span className="muted" style={{ fontSize: '0.75rem' }}>
                         {PATTERN_LABELS[sessionState.currentQuestion.primaryTag]}
                       </span>
@@ -584,13 +624,23 @@ export function PlayView({
       </div>
 
       {isRunning && (
-        <div className="focus-footer-hint" aria-hidden="true">
-          <span>
+        <div className="focus-footer-hint">
+          <button
+            type="button"
+            className="focus-footer-btn"
+            tabIndex={-1}
+            onClick={() => onStart()}
+          >
             <span className="keycap">Tab</span> restart
-          </span>
-          <span>
-            <span className="keycap">Esc</span> end
-          </span>
+          </button>
+          <button
+            type="button"
+            className="focus-footer-btn"
+            tabIndex={-1}
+            onClick={() => onReset()}
+          >
+            <span className="keycap">Esc</span> exit
+          </button>
         </div>
       )}
     </main>

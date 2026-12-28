@@ -1,4 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
+import {
+  CATEGORY_BENCHMARKS,
+  evaluateSessionBenchmark,
+  formatSpeed,
+  type BenchmarkCategory,
+} from '../engine/benchmarks';
 import type { AttemptRecord, GameMode, PatternTag, PreferencesMap, SessionRecord } from '../engine/types';
 import {
   buildBackupJson,
@@ -9,7 +15,7 @@ import {
 } from '../storage/exportImport';
 import { DownloadIcon, TrashIcon, UploadIcon } from '../components/Icons';
 import { SessionReport } from '../components/SessionReport';
-import { Sparkline, type SparkPoint } from '../components/Sparkline';
+import { Sparkline, type SparkPoint, type SparkReferenceLine } from '../components/Sparkline';
 
 interface HistoryViewProps {
   sessions: readonly SessionRecord[];
@@ -29,6 +35,14 @@ interface HistoryViewProps {
   onDrillPattern: (tag: PatternTag) => void;
 }
 
+function sessionPaceQpm(s: SessionRecord): number {
+  const durSec = Math.max(
+    1,
+    (s.config.durationMs ?? Math.max(30_000, s.endedAt - s.startedAt)) / 1000,
+  );
+  return Number(((s.correctCount / durSec) * 60).toFixed(1));
+}
+
 export function HistoryView({
   sessions,
   attempts,
@@ -40,7 +54,7 @@ export function HistoryView({
   onDrillPattern,
 }: HistoryViewProps) {
   const [modeFilter, setModeFilter] = useState<'all' | GameMode>('all');
-  const [series, setSeries] = useState<'score' | 'median'>('score');
+  const [series, setSeries] = useState<'primary' | 'speed'>('primary');
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -50,6 +64,18 @@ export function HistoryView({
     [sessions, modeFilter],
   );
 
+  const isMixedMode = modeFilter === 'all';
+  const benchmarkCat: BenchmarkCategory | null =
+    modeFilter === 'classic' || modeFilter === 'quant_sprint' || modeFilter === 'quant_80_in_8'
+      ? modeFilter
+      : null;
+
+  const referenceLine: SparkReferenceLine | undefined = useMemo(() => {
+    if (series !== 'primary' || benchmarkCat === null) return undefined;
+    const bench = CATEGORY_BENCHMARKS[benchmarkCat];
+    return { value: bench.targetLine, label: bench.targetLabel };
+  }, [series, benchmarkCat]);
+
   const sparkPoints: SparkPoint[] = useMemo(() => {
     const chrono = [...filtered].reverse();
     return chrono.map((s) => {
@@ -57,14 +83,19 @@ export function HistoryView({
         month: 'short',
         day: 'numeric',
       });
-      const val = series === 'score' ? s.netScore : s.medianTotalMs;
-      return {
-        label,
-        value: val,
-        detail: `${formatModeLabel(s.config.mode)}: ${s.netScore} score, ${s.medianTotalMs}ms median`,
-      };
+      const pace = sessionPaceQpm(s);
+      const speedSec = Number((s.medianTotalMs / 1000).toFixed(2));
+      const val =
+        series === 'speed' ? speedSec : isMixedMode ? pace : s.netScore;
+      const detail =
+        series === 'speed'
+          ? `${formatModeLabel(s.config.mode)}: ${formatSpeed(s.medianTotalMs)} median`
+          : isMixedMode
+            ? `${formatModeLabel(s.config.mode)}: ${pace} q/min (${s.netScore} score)`
+            : `${formatModeLabel(s.config.mode)}: ${s.netScore} score, ${formatSpeed(s.medianTotalMs)} median`;
+      return { label, value: val, detail };
     });
-  }, [filtered, series]);
+  }, [filtered, series, isMixedMode]);
 
   if (viewingId) {
     const session = sessions.find((s) => s.id === viewingId);
@@ -173,17 +204,17 @@ export function HistoryView({
         <div className="pill-row" role="group" aria-label="Chart metric">
           <button
             type="button"
-            className={`pill ${series === 'score' ? 'pill--active' : ''}`}
-            onClick={() => setSeries('score')}
+            className={`pill ${series === 'primary' ? 'pill--active' : ''}`}
+            onClick={() => setSeries('primary')}
           >
-            Score
+            {isMixedMode ? 'Pace (q/min)' : 'Score'}
           </button>
           <button
             type="button"
-            className={`pill ${series === 'median' ? 'pill--active' : ''}`}
-            onClick={() => setSeries('median')}
+            className={`pill ${series === 'speed' ? 'pill--active' : ''}`}
+            onClick={() => setSeries('speed')}
           >
-            Median ms
+            Speed (s/q)
           </button>
         </div>
       </div>
@@ -197,9 +228,11 @@ export function HistoryView({
           <div className="chart-box" style={{ marginBottom: '28px' }}>
             <Sparkline
               points={sparkPoints}
-              unit={series === 'median' ? 'ms' : ''}
-              height={160}
-              colorVar={series === 'score' ? 'var(--good-text)' : 'var(--ink)'}
+              unit={series === 'speed' ? 's' : isMixedMode ? '' : ''}
+              decimals={series === 'speed' ? 1 : 0}
+              height={164}
+              colorVar={series === 'primary' ? 'var(--good-text)' : 'var(--ink)'}
+              referenceLine={referenceLine}
             />
           </div>
 
@@ -211,7 +244,7 @@ export function HistoryView({
                   <th>Mode</th>
                   <th className="num">Duration</th>
                   <th className="num">Score</th>
-                  <th className="num">Median</th>
+                  <th className="num">Speed</th>
                   <th className="num">Think %</th>
                   <th className="num">Stalls</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
@@ -226,6 +259,14 @@ export function HistoryView({
                       : `${Math.round(s.config.durationMs / 1000)}s`;
                   const denom = Math.max(1, s.medianThinkMs + s.medianTypeMs);
                   const thinkPct = Math.round((s.medianThinkMs / denom) * 100);
+                  const benchEval = evaluateSessionBenchmark(s);
+                  const tierTone = benchEval
+                    ? benchEval.tier.tone === 'good'
+                      ? 'good-text'
+                      : benchEval.tier.tone === 'warn'
+                        ? 'warn-text'
+                        : 'bad-text'
+                    : '';
                   return (
                     <tr key={s.id}>
                       <td className="mono muted" style={{ fontSize: '0.8125rem' }}>
@@ -239,11 +280,20 @@ export function HistoryView({
                       <td>{formatModeLabel(s.config.mode)}</td>
                       <td className="num muted">{durLabel}</td>
                       <td className="num">
-                        {is80
-                          ? `${s.netScore >= 0 ? `+${s.netScore}` : s.netScore} net`
-                          : s.correctCount}
+                        <span>
+                          {is80
+                            ? `${s.netScore >= 0 ? `+${s.netScore}` : s.netScore} net`
+                            : s.correctCount}
+                        </span>
+                        {benchEval && (
+                          <span className={`history-tier ${tierTone}`}>
+                            {benchEval.tier.label}
+                          </span>
+                        )}
                       </td>
-                      <td className="num">{s.medianTotalMs}ms</td>
+                      <td className="num" title={`${s.medianTotalMs}ms`}>
+                        {formatSpeed(s.medianTotalMs)}
+                      </td>
                       <td className="num muted">{thinkPct}%</td>
                       <td className={`num ${s.stallCount > 0 ? 'warn-text' : 'muted'}`}>
                         {s.stallCount}

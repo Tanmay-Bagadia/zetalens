@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TopBar, type ViewId } from './components/TopBar';
+import type { BenchmarkCategory } from './engine/benchmarks';
 import {
   DEFAULT_CLASSIC_BOUNDS,
   type PatternTag,
@@ -46,10 +47,20 @@ export function App() {
     }));
   }, [store.ready, store.preferences, prefsHydrated, setTheme]);
 
+  const totalDurationMs = useMemo(
+    () =>
+      store.sessions.reduce(
+        (acc, s) => acc + (s.config.durationMs ?? Math.max(30_000, s.endedAt - s.startedAt)),
+        0,
+      ),
+    [store.sessions],
+  );
+
   const controller = useSessionController({
     config,
     allAttempts: store.attempts,
     sessionCount: store.sessions.length,
+    totalDurationMs,
     opMedians: store.opMedians,
     replayQuestions,
     onComplete: store.persistSession,
@@ -66,7 +77,9 @@ export function App() {
   const handleSelectView = useCallback(
     (nextView: ViewId) => {
       if (controller.state.status === 'RUNNING') {
-        controller.abort();
+        controller.reset();
+      } else if (nextView === 'play' && controller.state.status === 'FINISHED') {
+        controller.reset();
       }
       setView(nextView);
     },
@@ -101,6 +114,23 @@ export function App() {
     controller.syncConfig(next);
     setView('play');
   }, [config, controller]);
+
+  const handleQuickPractice = useCallback(
+    (mode: BenchmarkCategory) => {
+      const next: SessionConfig = {
+        ...config,
+        mode,
+        targetPattern: null,
+        questionLimit: mode === 'quant_80_in_8' ? 80 : null,
+        durationMs: mode === 'quant_80_in_8' ? 480_000 : 120_000,
+        drillStyle: 'timed',
+      };
+      setConfig(next);
+      controller.syncConfig(next);
+      setView('play');
+    },
+    [config, controller],
+  );
 
   const handleReplaySlowest = useCallback(() => {
     const source =
@@ -184,6 +214,7 @@ export function App() {
           onReset={(override) => controller.reset(override)}
           onKeystroke={controller.onKeystroke}
           onSubmit={controller.onSubmit}
+          onFinish={controller.finish}
           onAbort={controller.abort}
           onMarkHintUsed={controller.markHintUsed}
           onReplaySlowest={handleReplaySlowest}
@@ -206,6 +237,7 @@ export function App() {
           }}
           onDrillPattern={handleDrillPattern}
           onStartAutoBandit={handleStartAutoBandit}
+          onQuickPractice={handleQuickPractice}
         />
       )}
 

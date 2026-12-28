@@ -22,6 +22,7 @@ src/
 │   ├── generators.ts    # Classic Zetamac, Quant Sprint, 80-in-8, pattern-constrained generators
 │   ├── sessionFsm.ts    # Pure IDLE | RUNNING | FINISHED state machine & keystroke telemetry
 │   ├── analytics.ts     # Par, robust median/IQR, shifted log-normal fit, seconds lost, fatigue, heatmaps
+│   ├── benchmarks.ts    # Interview score tiers, firm reference targets, plain-English diagnosis & formatting
 │   ├── bandit.ts        # UCB1 & Thompson sampling scheduler + 8-problem cooldown ring buffer
 │   └── methods/         # Modular mental math strategy plugins (checkLeft === checkRight invariant)
 │       ├── types.ts
@@ -91,7 +92,7 @@ All generators accept an injectable `Rng` instance and an anti-repeat cooldown r
 Pure reducer `transition(state, event) -> { state, effects }`. Monotonic timestamps (`performance.now()`) are injected from the controller hook into every event so all timing math is deterministically testable without fake timers.
 
 - **States:** `IDLE` | `RUNNING` | `FINISHED`
-- **Events:** `START`, `KEYSTROKE`, `SUBMIT`, `TICK`, `ABORT`, `HINT_USED`, `RESET`
+- **Events:** `START`, `KEYSTROKE`, `SUBMIT`, `TICK`, `FINISH`, `ABORT`, `HINT_USED`, `RESET`
 - **Timing invariants (per question):**
   - `START` transitions `IDLE → RUNNING` and generates/mounts Q1 strictly on transition (never previewed in `IDLE`, preventing free Q1 head-start or corrupted `thinkMs`).
   - `firstKeystrokeMs` is strictly **write-once** per question (set on the first non-empty keystroke and never cleared or reset even if the user backspaces the entire input).

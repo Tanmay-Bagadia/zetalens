@@ -6,19 +6,28 @@ export interface SparkPoint {
   readonly detail: string;
 }
 
+export interface SparkReferenceLine {
+  readonly value: number;
+  readonly label: string;
+}
+
 interface SparklineProps {
   points: readonly SparkPoint[];
   unit?: string;
+  decimals?: number;
   height?: number;
   colorVar?: string;
+  referenceLine?: SparkReferenceLine;
   emptyText?: string;
 }
 
 export function Sparkline({
   points,
   unit = '',
+  decimals = 0,
   height = 148,
   colorVar = 'var(--ink)',
+  referenceLine,
   emptyText = 'Not enough data yet.',
 }: SparklineProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -34,16 +43,23 @@ export function Sparkline({
   const width = 760;
   const padL = 48;
   const padR = 16;
-  const padT = 14;
+  const padT = 18;
   const padB = 26;
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
 
   const vals = points.map((p) => p.value);
+  if (referenceLine !== undefined) {
+    vals.push(referenceLine.value);
+  }
   const rawMin = Math.min(...vals);
   const rawMax = Math.max(...vals);
-  const minVal = rawMin === rawMax ? Math.max(0, rawMin - 1) : Math.max(0, rawMin * 0.9);
-  const maxVal = rawMin === rawMax ? rawMax + 1 : rawMax * 1.08;
+  const pad =
+    rawMin === rawMax
+      ? Math.max(1, Math.abs(rawMin) * 0.15)
+      : (rawMax - rawMin) * 0.1;
+  const minVal = rawMin >= 0 ? Math.max(0, rawMin - pad) : rawMin - pad;
+  const maxVal = rawMax + pad;
   const span = Math.max(1e-6, maxVal - minVal);
 
   const xFor = (i: number) =>
@@ -56,6 +72,8 @@ export function Sparkline({
 
   const ticks = [minVal, minVal + span / 2, maxVal];
   const hovered = hoverIdx !== null ? points[hoverIdx] ?? null : null;
+
+  const fmtTick = (v: number) => `${decimals > 0 ? v.toFixed(decimals) : Math.round(v)}${unit}`;
 
   return (
     <div>
@@ -86,11 +104,36 @@ export function Sparkline({
                 fontSize="10"
                 fontFamily="var(--font-mono)"
               >
-                {`${Math.round(t)}${unit}`}
+                {fmtTick(t)}
               </text>
             </g>
           );
         })}
+
+        {referenceLine !== undefined && (
+          <g>
+            <line
+              x1={padL}
+              y1={yFor(referenceLine.value)}
+              x2={width - padR}
+              y2={yFor(referenceLine.value)}
+              stroke="var(--good-text)"
+              strokeWidth="1.2"
+              strokeDasharray="4 3"
+              opacity="0.72"
+            />
+            <text
+              x={width - padR}
+              y={Math.max(10, yFor(referenceLine.value) - 4)}
+              textAnchor="end"
+              fill="var(--good-text)"
+              fontSize="10"
+              fontFamily="var(--font-mono)"
+            >
+              {referenceLine.label}
+            </text>
+          </g>
+        )}
 
         {points.length > 1 && (
           <path
