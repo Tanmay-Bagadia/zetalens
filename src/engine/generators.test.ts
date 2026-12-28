@@ -188,7 +188,7 @@ describe('problem generators', () => {
       }
     }
 
-    // 0.25 * 20 = 5 -> tight integer distractors (no 45)
+    // 0.25 * 20 = 5 -> tight odd integer distractors (no 45, parity preserved)
     for (let i = 0; i < 30; i += 1) {
       const choices = buildChoices({
         op: 'mul',
@@ -203,7 +203,34 @@ describe('problem generators', () => {
       for (const c of choices) {
         const v = Number(c);
         expect(Number.isInteger(v)).toBe(true);
-        expect(Math.abs(v - 5), `out-of-range distractor ${v} for 5`).toBeLessThanOrEqual(6);
+        expect(Math.abs(v) % 2, `parity mismatch ${v} for 5`).toBe(1);
+        expect(Math.abs(v - 5), `out-of-range distractor ${v} for 5`).toBeLessThanOrEqual(10);
+      }
+    }
+
+    // 7/12 * 72 = 42 and 1.125 * 16 = 18 -> strictly same-parity integer choices
+    for (const sample of [
+      { left: fromFraction(7, 12), right: fromFraction(72, 1), answer: fromFraction(42, 1), kind: 'fraction_op' as const, preferFraction: true },
+      { left: fromFraction(9, 8), right: fromFraction(16, 1), answer: fromFraction(18, 1), kind: 'decimal_op' as const, preferFraction: false },
+    ]) {
+      for (let i = 0; i < 30; i += 1) {
+        const choices = buildChoices({
+          op: 'mul',
+          kind: sample.kind,
+          left: sample.left,
+          right: sample.right,
+          answer: sample.answer,
+          integerOnly: false,
+          preferFraction: sample.preferFraction,
+          rng,
+        });
+        expect(choices).toHaveLength(4);
+        for (const c of choices) {
+          const v = Number(c);
+          expect(c.includes('/')).toBe(false);
+          expect(Number.isInteger(v)).toBe(true);
+          expect(Math.abs(v) % 2, `parity mismatch ${v} for ${sample.answer.n.toString()}`).toBe(0);
+        }
       }
     }
 

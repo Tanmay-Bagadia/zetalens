@@ -194,7 +194,24 @@ export function buildChoices(params: {
       offsets = baseMulOffsets.map((v) => fromInt(v));
     } else if (!integerOnly) {
       // Integer result from decimal, fraction, or percent op (e.g. 4/5 * 110 = 88, 0.25 * 20 = 5)
-      if (Math.abs(ansInt) < 20) {
+      if (op === 'mul') {
+        // Preserve even/odd parity so attentive candidates can't eliminate choices by parity alone
+        if (Math.abs(ansInt) < 20) {
+          offsets = [2, -2, 4, -4, 6, -6, 8, -8, 10, -10].map((v) => fromInt(v));
+        } else {
+          offsets = [
+            2,
+            -2,
+            4,
+            -4,
+            6,
+            -6,
+            10,
+            -10,
+            ...(Math.abs(ansInt) >= 60 ? [20, -20] : []),
+          ].map((v) => fromInt(v));
+        }
+      } else if (Math.abs(ansInt) < 20) {
         offsets = [1, -1, 2, -2, 3, -3, 4, -4, 5, -5].map((v) => fromInt(v));
       } else {
         offsets = [
@@ -326,7 +343,7 @@ export function buildChoices(params: {
       ansIsInt && integerOnly && op === 'mul'
         ? fromInt(bump * 10)
         : ansIsInt
-          ? fromInt(Math.abs(ansInt) < 20 ? bump : bump * 2)
+          ? fromInt(!integerOnly && op === 'mul' ? bump * 2 : Math.abs(ansInt) < 20 ? bump : bump * 2)
           : preferFraction
             ? fromFraction(bump, answer.d)
             : answer.d === 2n

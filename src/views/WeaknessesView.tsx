@@ -302,6 +302,9 @@ export function WeaknessesView({
                   </div>
                 )}
 
+                <div className="table-scroll-hint muted" aria-hidden="true">
+                  Swipe table {'\u2192'}
+                </div>
                 <div className="table-wrap">
                   <table className="data-table">
                     <thead>
@@ -477,6 +480,9 @@ export function WeaknessesView({
               </span>
             </div>
 
+            <div className="table-scroll-hint muted" aria-hidden="true">
+              Swipe table {'\u2192'}
+            </div>
             <div className="table-wrap">
               <table className="data-table">
                 <thead>

@@ -74,7 +74,11 @@ export function QuestionTable({
   );
 
   return (
-    <div className="table-wrap">
+    <>
+      <div className="table-scroll-hint muted" aria-hidden="true">
+        Swipe table {'\u2192'}
+      </div>
+      <div className="table-wrap">
       <table className="data-table">
         <thead>
           <tr>
@@ -159,6 +163,7 @@ export function QuestionTable({
           })}
         </tbody>
       </table>
-    </div>
+      </div>
+    </>
   );
 }
