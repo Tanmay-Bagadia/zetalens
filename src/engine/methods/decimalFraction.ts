@@ -5,6 +5,7 @@ import {
   formatDisplay,
   fromInt,
   gcd,
+  makeRational,
   mul,
   pow10,
   sub,
@@ -125,51 +126,52 @@ export const decimalFractionPlugin: MethodPlugin = {
       };
     }
 
-    // Decimal ops: prefer fraction rewrite when a operand has friendly denominator (2,4,5,8)
+    // Decimal ops: prefer fraction rewrite when operand has friendly denominator (2,4,5,8)
     const lFriendly = [2n, 4n, 5n, 8n].includes(q.left.d);
     const rFriendly = [2n, 4n, 5n, 8n].includes(q.right.d);
-    if ((q.op === 'mul' || q.op === 'div') && (lFriendly || rFriendly)) {
+    if (q.op === 'mul' && (lFriendly || rFriendly)) {
       const f = rFriendly ? q.right : q.left;
       const other = rFriendly ? q.left : q.right;
       const fracStr = toFractionString(f);
-      if (q.op === 'mul') {
-        const divFirst = div(other, fromInt(f.d));
-        const finalVal = mul(divFirst, fromInt(f.n));
-        return {
-          id: 'decimal-fraction-shortcut',
-          name: 'Fraction shortcut',
-          summary: `Replace ${formatDisplay(f)} with ${fracStr} and divide by ${f.d.toString()} first.`,
-          cognitiveCost: 1.6,
-          steps: [
-            step(
-              'Rewrite as fraction',
-              `${formatDisplay(other)} \u00d7 ${fracStr}`,
-              mul(q.left, q.right),
-              finalVal,
-              finalVal,
-            ),
-            step(
-              'Divide by denominator',
-              `${formatDisplay(other)} \u00f7 ${f.d.toString()} = ${formatDisplay(divFirst)}`,
-              div(other, fromInt(f.d)),
-              divFirst,
-              divFirst,
-            ),
-            step(
-              'Multiply by numerator',
-              `${formatDisplay(divFirst)} \u00d7 ${f.n.toString()} = ${formatDisplay(finalVal)}`,
-              mul(divFirst, fromInt(f.n)),
-              q.answer,
-              q.answer,
-            ),
-          ],
-          finalAnswer: q.answer,
-          patternKey: q.primaryTag,
-          signature: `dec-frac-mul:${fracStr}:${formatDisplay(other)}`,
-        };
-      }
-      // Division by friendly decimal -> multiply by reciprocal
-      const recip = { n: q.right.d, d: q.right.n };
+      const divFirst = div(other, fromInt(f.d));
+      const finalVal = mul(divFirst, fromInt(f.n));
+      return {
+        id: 'decimal-fraction-shortcut',
+        name: 'Fraction shortcut',
+        summary: `Replace ${formatDisplay(f)} with ${fracStr} and divide by ${f.d.toString()} first.`,
+        cognitiveCost: 1.6,
+        steps: [
+          step(
+            'Rewrite as fraction',
+            `${formatDisplay(other)} \u00d7 ${fracStr}`,
+            mul(q.left, q.right),
+            finalVal,
+            finalVal,
+          ),
+          step(
+            'Divide by denominator',
+            `${formatDisplay(other)} \u00f7 ${f.d.toString()} = ${formatDisplay(divFirst)}`,
+            div(other, fromInt(f.d)),
+            divFirst,
+            divFirst,
+          ),
+          step(
+            'Multiply by numerator',
+            `${formatDisplay(divFirst)} \u00d7 ${f.n.toString()} = ${formatDisplay(finalVal)}`,
+            mul(divFirst, fromInt(f.n)),
+            q.answer,
+            q.answer,
+          ),
+        ],
+        finalAnswer: q.answer,
+        patternKey: q.primaryTag,
+        signature: `dec-frac-mul:${fracStr}:${formatDisplay(other)}`,
+      };
+    }
+
+    if (q.op === 'div' && rFriendly && q.right.n !== 0n) {
+      // Division by friendly decimal -> multiply by normalized reciprocal
+      const recip = makeRational(q.right.d, q.right.n);
       const finalVal = mul(q.left, recip);
       return {
         id: 'decimal-fraction-shortcut',

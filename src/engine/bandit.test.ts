@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeRobustStats, fitShiftedLogNormal } from './analytics';
+import { buildMultiplicationHeatmap, computeFatigueSplits, computeRobustStats, fitShiftedLogNormal } from './analytics';
 import { BANDIT_WINDOW_SIZE, computeBanditArms, selectBanditArm } from './bandit';
 import { serializeRational, fromInt } from './rational';
 import { createSeededRng } from './rng';
@@ -93,5 +93,32 @@ describe('analytics and non-stationary bandit', () => {
     }
     expect(picksX8).toBeGreaterThan(40);
     expect(selectBanditArm(attempts, 'ucb1', rng, ['mul:x2', 'mul:x8'], 2)).toBe('mul:x8');
+  });
+
+  it('normalizes secondsLostPer120s by actual duration and avoids sliver buckets', () => {
+    const attempts: AttemptRecord[] = [];
+    for (let i = 0; i < 24; i += 1) {
+      attempts.push(makeAttempt(i, 'mul:x8', 3550, 1000 + i, false));
+    }
+    const as120s = computeBanditArms(attempts, ['mul:x8'], 1, 120_000)[0]!;
+    const as480s = computeBanditArms(attempts, ['mul:x8'], 1, 480_000)[0]!;
+    expect(as480s.expectedFreqPer120s).toBeLessThan(as120s.expectedFreqPer120s);
+
+    // 120.4s timer overshoot must stay 4 buckets, not spawn a tiny 0.4s 5th bucket
+    const splits = computeFatigueSplits(attempts, 120_400, 30);
+    expect(splits).toHaveLength(4);
+  });
+
+  it('reports null medianMs on heatmap cells containing only misses/timeouts', () => {
+    const miss: AttemptRecord = {
+      ...makeAttempt(0, 'mul:x8', 4000, 1000, false),
+      correct: false,
+      timedOut: true,
+    };
+    const hm = buildMultiplicationHeatmap([miss]);
+    const cell = hm.cells.find((c) => c.rowLabel === '\u00d78' && c.colLabel === '2–9')!;
+    expect(cell.count).toBe(1);
+    expect(cell.solvedCount).toBe(0);
+    expect(cell.medianMs).toBeNull();
   });
 });

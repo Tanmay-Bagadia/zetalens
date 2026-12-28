@@ -116,4 +116,26 @@ describe('mental math method plugins (fuzz verification)', () => {
     const m16x35 = getMethodsForQuestion(makeMul(16, 35), null, 3);
     expect(m16x35[0]!.id).toBe('halve-double');
   });
+
+  it('does not apply reciprocal shortcut when dividing by an integer', () => {
+    const q: Question = {
+      id: 'dec-div-int',
+      canonicalKey: 'div|decimal_op|3/2|3/1|1/2',
+      mode: 'quant_sprint',
+      op: 'div',
+      kind: 'decimal_op',
+      left: fromDecimalString('1.5'),
+      right: fromInt(3),
+      eqResult: fromDecimalString('0.5'),
+      answer: fromDecimalString('0.5'),
+      integerOnly: false,
+      display: '1.5 \u00f7 3',
+      acceptedForms: ['0.5', '.5', '1/2'],
+      patternTags: ['quant:decimal_1dp'],
+      primaryTag: 'quant:decimal_1dp',
+    };
+    const methods = getMethodsForQuestion(q, null, 3);
+    expect(methods.some((m) => m.name === 'Multiply by reciprocal')).toBe(false);
+    assertMethodValid(q);
+  });
 });

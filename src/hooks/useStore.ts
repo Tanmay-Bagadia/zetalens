@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { computeOpMedians } from '../engine/analytics';
 import {
   DEFAULT_PREFERENCES,
@@ -21,6 +21,8 @@ export function useStore() {
   const [attempts, setAttempts] = useState<AttemptRecord[]>([]);
   const [preferences, setPreferences] = useState<PreferencesMap>(DEFAULT_PREFERENCES);
   const [error, setError] = useState<string | null>(null);
+  const prefsRef = useRef<PreferencesMap>(preferences);
+  prefsRef.current = preferences;
 
   const reload = useCallback(async () => {
     try {
@@ -75,18 +77,19 @@ export function useStore() {
 
   const toggleStarredMethod = useCallback(
     async (patternKey: string, methodId: string) => {
-      let nextMap: Record<string, string> = {};
-      setPreferences((prev) => {
-        const copy = { ...prev.starredMethods };
-        if (copy[patternKey] === methodId) {
-          delete copy[patternKey];
-        } else {
-          copy[patternKey] = methodId;
-        }
-        nextMap = copy;
-        return { ...prev, starredMethods: copy };
-      });
-      await setPreference('starredMethods', nextMap);
+      const copy = { ...prefsRef.current.starredMethods };
+      if (copy[patternKey] === methodId) {
+        delete copy[patternKey];
+      } else {
+        copy[patternKey] = methodId;
+      }
+      prefsRef.current = { ...prefsRef.current, starredMethods: copy };
+      setPreferences((prev) => ({ ...prev, starredMethods: copy }));
+      try {
+        await setPreference('starredMethods', copy);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not save starred method.');
+      }
     },
     [],
   );

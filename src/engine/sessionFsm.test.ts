@@ -157,4 +157,48 @@ describe('sessionFsm telemetry and safety guards', () => {
     expect(aborted.state.aborted).toBe(true);
     expect(aborted.effects).toEqual([{ type: 'SESSION_FINISHED', aborted: true }]);
   });
+
+  it('supports voluntary FINISH in Deliberate mode without phantom timeouts', () => {
+    const delibCfg: SessionConfig = {
+      ...classicConfig,
+      mode: 'pattern_drill',
+      durationMs: null,
+      drillStyle: 'deliberate',
+      targetPattern: 'mul:x12',
+    };
+    const ctx = makeCtx([makeFixedQuestion('q1', 12, 12), makeFixedQuestion('q2', 12, 8)]);
+
+    // 0 attempts -> treated as aborted
+    let empty = createSessionState('sd0', delibCfg);
+    empty = transitionSession(empty, { type: 'START', nowMs: 0, wallNowMs: 0 }, ctx).state;
+    const emptyEnd = transitionSession(empty, { type: 'FINISH', nowMs: 4000, wallNowMs: 4000 }, ctx);
+    expect(emptyEnd.state.aborted).toBe(true);
+    expect(emptyEnd.effects).toEqual([{ type: 'SESSION_FINISHED', aborted: true }]);
+
+    // >=1 attempt -> saved cleanly with no unanswered timeout row
+    let s = createSessionState('sd1', delibCfg);
+    s = transitionSession(s, { type: 'START', nowMs: 0, wallNowMs: 0 }, ctx).state;
+    s = transitionSession(s, { type: 'KEYSTROKE', value: '144', inputKind: 'insert', nowMs: 1200, wallNowMs: 1200 }, ctx).state;
+    const done = transitionSession(s, { type: 'FINISH', nowMs: 3000, wallNowMs: 3000 }, ctx);
+    expect(done.state.status).toBe('FINISHED');
+    expect(done.state.aborted).toBe(false);
+    expect(done.state.attempts).toHaveLength(1);
+    expect(done.state.attempts[0]!.timedOut).toBe(false);
+  });
+
+  it('caps early-finish 80-in-8 fatigue splits to actual elapsed time', () => {
+    const cfg80: SessionConfig = {
+      ...classicConfig,
+      mode: 'quant_80_in_8',
+      durationMs: 480_000,
+      questionLimit: 2,
+    };
+    const ctx = makeCtx([makeFixedQuestion('q1', 12, 12), makeFixedQuestion('q2', 7, 8)]);
+    let s = createSessionState('s80-fast', cfg80);
+    s = transitionSession(s, { type: 'START', nowMs: 0, wallNowMs: 0 }, ctx).state;
+    s = transitionSession(s, { type: 'SUBMIT', raw: '144', nowMs: 1000, wallNowMs: 1000 }, ctx).state;
+    s = transitionSession(s, { type: 'SUBMIT', raw: '56', nowMs: 2500, wallNowMs: 2500 }, ctx).state;
+    const { session } = finalizeSession(s, {});
+    expect(session.fatigueSplits).toHaveLength(1);
+  });
 });

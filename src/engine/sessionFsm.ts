@@ -52,6 +52,7 @@ export type SessionEvent =
     }
   | { readonly type: 'TICK'; readonly nowMs: number; readonly wallNowMs: number }
   | { readonly type: 'HINT_USED' }
+  | { readonly type: 'FINISH'; readonly nowMs: number; readonly wallNowMs: number }
   | { readonly type: 'ABORT'; readonly nowMs: number; readonly wallNowMs: number }
   | { readonly type: 'RESET'; readonly sessionId: string; readonly config?: SessionConfig };
 
@@ -275,6 +276,38 @@ export function transitionSession(
     };
   }
 
+  if (event.type === 'FINISH') {
+    const elapsedMs = state.startedAtMs !== null ? Math.max(0, Math.round(event.nowMs - state.startedAtMs)) : 0;
+    if (state.attempts.length === 0) {
+      return {
+        state: {
+          ...state,
+          status: 'FINISHED',
+          endedAtMs: event.nowMs,
+          wallEndedAt: event.wallNowMs,
+          elapsedMs,
+          currentQuestion: null,
+          input: '',
+          aborted: true,
+        },
+        effects: [{ type: 'SESSION_FINISHED', aborted: true }],
+      };
+    }
+    return {
+      state: {
+        ...state,
+        status: 'FINISHED',
+        endedAtMs: event.nowMs,
+        wallEndedAt: event.wallNowMs,
+        elapsedMs,
+        currentQuestion: null,
+        input: '',
+        aborted: false,
+      },
+      effects: [{ type: 'SESSION_FINISHED', aborted: false }],
+    };
+  }
+
   if (event.type === 'ABORT') {
     return {
       state: {
@@ -472,9 +505,15 @@ export function finalizeSession(
       ? Math.round(totalValues.reduce((acc, v) => acc + v, 0) / totalValues.length)
       : 0;
 
-  const durationMs =
-    state.config.durationMs !== null ? state.config.durationMs : Math.max(30_000, state.elapsedMs);
-  const fatigueSplits = computeFatigueSplits(stamped, durationMs, 30);
+  const actualElapsedMs =
+    state.startedAtMs !== null && state.endedAtMs !== null
+      ? Math.max(1000, Math.round(state.endedAtMs - state.startedAtMs))
+      : Math.max(1000, state.elapsedMs);
+  const effectiveDurationMs =
+    state.config.durationMs !== null
+      ? Math.min(state.config.durationMs, actualElapsedMs)
+      : actualElapsedMs;
+  const fatigueSplits = computeFatigueSplits(stamped, effectiveDurationMs, 30);
   const stallCount = stamped.filter((a) => a.stalled).length;
   const attempted = correctCount + wrongCount;
   const accuracy = attempted > 0 ? correctCount / attempted : 0;

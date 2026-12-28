@@ -59,7 +59,7 @@ export function getPatternOp(tag: PatternTag): Operation {
   return 'mul';
 }
 
-export const CLASSIC_DRILL_PATTERNS: readonly PatternTag[] = [
+export const CLASSIC_PRIMARY_PATTERNS: readonly PatternTag[] = [
   'add:no_carry',
   'add:carry_10',
   'add:carry_100',
@@ -77,8 +77,6 @@ export const CLASSIC_DRILL_PATTERNS: readonly PatternTag[] = [
   'mul:x10',
   'mul:x11',
   'mul:x12',
-  'mul:teen_x_single',
-  'mul:2x1_carry',
   'div:by2',
   'div:by3',
   'div:by4',
@@ -92,6 +90,12 @@ export const CLASSIC_DRILL_PATTERNS: readonly PatternTag[] = [
   'div:by12',
 ];
 
+export const CLASSIC_DRILL_PATTERNS: readonly PatternTag[] = [
+  ...CLASSIC_PRIMARY_PATTERNS,
+  'mul:teen_x_single',
+  'mul:2x1_carry',
+];
+
 export const QUANT_DRILL_PATTERNS: readonly PatternTag[] = [
   'mul:2x2_general',
   'mul:2x2_near_sq',
@@ -101,6 +105,11 @@ export const QUANT_DRILL_PATTERNS: readonly PatternTag[] = [
   'quant:decimal_2dp',
   'quant:fraction_friendly',
   'quant:missing_op',
+];
+
+export const DEFAULT_BANDIT_ARMS: readonly PatternTag[] = [
+  ...CLASSIC_PRIMARY_PATTERNS,
+  ...QUANT_DRILL_PATTERNS,
 ];
 
 export const DRILLABLE_PATTERNS: readonly PatternTag[] = [

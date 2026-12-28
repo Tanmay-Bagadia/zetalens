@@ -4,7 +4,7 @@ import {
   median,
 } from './analytics';
 import {
-  DRILLABLE_PATTERNS,
+  DEFAULT_BANDIT_ARMS,
   PATTERN_LABELS,
   getPatternOp,
 } from './classifier';
@@ -51,8 +51,9 @@ function getPriorWeight(tag: PatternTag): number {
  */
 export function computeBanditArms(
   attempts: readonly AttemptRecord[],
-  arms: readonly PatternTag[] = DRILLABLE_PATTERNS,
+  arms: readonly PatternTag[] = DEFAULT_BANDIT_ARMS,
   sessionCount = 1,
+  totalDurationMs?: number,
 ): ArmStats[] {
   const byTag = new Map<PatternTag, AttemptRecord[]>();
   for (const tag of arms) {
@@ -67,7 +68,10 @@ export function computeBanditArms(
 
   // Determine empirical total attempts for frequency smoothing
   const totalEmpirical = attempts.length;
-  const effectiveSessions = Math.max(1, sessionCount);
+  const effective120sGames =
+    totalDurationMs !== undefined && totalDurationMs > 0
+      ? Math.max(0.25, totalDurationMs / 120_000)
+      : Math.max(1, sessionCount);
 
   let totalWindowPulls = 0;
   const precomputed = arms.map((tag) => {
@@ -88,10 +92,10 @@ export function computeBanditArms(
     const mistakeRate = windowAttempts.length > 0 ? mistakeCount / windowAttempts.length : 0;
     const stallRate = windowAttempts.length > 0 ? stallCount / windowAttempts.length : 0;
 
-    // Smoothed expected frequency per 120s game
+    // Smoothed expected frequency per 120s game (normalized by actual duration when supplied)
     const empFreqPer120s =
       totalEmpirical >= 20
-        ? allForTag.length / effectiveSessions
+        ? allForTag.length / effective120sGames
         : getPriorWeight(tag) * TYPICAL_PROBLEMS_PER_120S;
     const expectedFreqPer120s =
       totalEmpirical >= 20
@@ -151,10 +155,11 @@ export function selectBanditArm(
   attempts: readonly AttemptRecord[],
   policy: BanditPolicy,
   rng: Rng,
-  arms: readonly PatternTag[] = DRILLABLE_PATTERNS,
+  arms: readonly PatternTag[] = DEFAULT_BANDIT_ARMS,
   sessionCount = 1,
+  totalDurationMs?: number,
 ): PatternTag {
-  const stats = computeBanditArms(attempts, arms, sessionCount);
+  const stats = computeBanditArms(attempts, arms, sessionCount, totalDurationMs);
   if (stats.length === 0) {
     throw new Error('Cannot select bandit arm from an empty list');
   }
@@ -185,9 +190,10 @@ export function buildPatternSummaries(
   attempts: readonly AttemptRecord[],
   policy: BanditPolicy,
   sessionCount: number,
-  arms: readonly PatternTag[] = DRILLABLE_PATTERNS,
+  arms: readonly PatternTag[] = DEFAULT_BANDIT_ARMS,
+  totalDurationMs?: number,
 ): PatternSummary[] {
-  const stats = computeBanditArms(attempts, arms, sessionCount);
+  const stats = computeBanditArms(attempts, arms, sessionCount, totalDurationMs);
   const rawWeights = stats.map((s) =>
     Math.max(0.01, policy === 'ucb1' ? s.ucbScore : s.meanReward + Math.sqrt((s.variance + 0.15) / (s.windowAttempts.length + 1)) * 0.5),
   );

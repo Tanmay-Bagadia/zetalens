@@ -33,6 +33,7 @@ interface ControllerArgs {
   config: SessionConfig;
   allAttempts: readonly AttemptRecord[];
   sessionCount: number;
+  totalDurationMs: number;
   opMedians: Partial<Record<Operation, number>>;
   replayQuestions: readonly Question[];
   onComplete: (session: SessionRecord, attempts: readonly AttemptRecord[]) => Promise<void>;
@@ -73,6 +74,7 @@ export function useSessionController({
   config,
   allAttempts,
   sessionCount,
+  totalDurationMs,
   opMedians,
   replayQuestions,
   onComplete,
@@ -87,6 +89,8 @@ export function useSessionController({
 
   const stateRef = useRef(state);
   stateRef.current = state;
+  const configRef = useRef(config);
+  configRef.current = config;
   const rngRef = useRef(createRuntimeRng());
   const attemptsRef = useRef(allAttempts);
   attemptsRef.current = allAttempts;
@@ -96,8 +100,19 @@ export function useSessionController({
   replayRef.current = replayQuestions;
   const sessionCountRef = useRef(sessionCount);
   sessionCountRef.current = sessionCount;
+  const totalDurationRef = useRef(totalDurationMs);
+  totalDurationRef.current = totalDurationMs;
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
+
+  // Keep IDLE session state aligned with config hydration or policy updates
+  useEffect(() => {
+    if (stateRef.current.status !== 'IDLE') return;
+    if (stateRef.current.config === config) return;
+    const fresh = createSessionState(makeSessionId(), config);
+    stateRef.current = fresh;
+    setState(fresh);
+  }, [config]);
 
   const makeCtx = useCallback(
     (activeConfig: SessionConfig): TransitionContext => ({
@@ -119,6 +134,7 @@ export function useSessionController({
             rng,
             undefined,
             sessionCountRef.current,
+            totalDurationRef.current,
           );
           return generateForPattern(arm, rng, cooldown, 'adaptive_bandit');
         }
@@ -149,7 +165,7 @@ export function useSessionController({
 
   const start = useCallback(
     (overrideConfig?: SessionConfig) => {
-      const targetConfig = overrideConfig ?? stateRef.current.config;
+      const targetConfig = overrideConfig ?? configRef.current;
       const fresh = createSessionState(makeSessionId(), targetConfig);
       const res = transitionSession(
         fresh,
@@ -164,7 +180,7 @@ export function useSessionController({
   );
 
   const reset = useCallback((overrideConfig?: SessionConfig) => {
-    const targetConfig = overrideConfig ?? stateRef.current.config;
+    const targetConfig = overrideConfig ?? configRef.current;
     const fresh = createSessionState(makeSessionId(), targetConfig);
     setLastReport(null);
     stateRef.current = fresh;
@@ -229,6 +245,23 @@ export function useSessionController({
     [handleEffects, makeCtx],
   );
 
+  const finish = useCallback(() => {
+    const cur = stateRef.current;
+    if (cur.status !== 'RUNNING') return;
+    const res = transitionSession(
+      cur,
+      { type: 'FINISH', nowMs: performance.now(), wallNowMs: Date.now() },
+      makeCtx(cur.config),
+    );
+    stateRef.current = res.state;
+    setState(res.state);
+    for (const eff of res.effects) {
+      if (eff.type === 'SESSION_FINISHED') {
+        handleEffects(res.state, eff.aborted);
+      }
+    }
+  }, [handleEffects, makeCtx]);
+
   const abort = useCallback(() => {
     const cur = stateRef.current;
     if (cur.status !== 'RUNNING') return;
@@ -282,6 +315,7 @@ export function useSessionController({
     syncConfig,
     onKeystroke,
     onSubmit,
+    finish,
     abort,
     markHintUsed,
   };

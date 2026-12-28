@@ -162,14 +162,22 @@ export function computeFatigueSplits(
   const bucketMs = bucketSec * 1000;
   const maxElapsed = attempts.reduce((m, a) => Math.max(m, a.elapsedInSessionMs), 0);
   const spanMs = Math.max(bucketMs, Math.max(totalDurationMs, maxElapsed + 1));
-  const numBuckets = Math.min(20, Math.ceil(spanMs / bucketMs));
+  const fullBuckets = Math.floor(spanMs / bucketMs);
+  const remMs = spanMs % bucketMs;
+  const numBuckets = Math.max(
+    1,
+    Math.min(20, fullBuckets + (remMs >= 5000 ? 1 : 0)),
+  );
 
   const buckets: FatigueBucket[] = [];
   for (let i = 0; i < numBuckets; i += 1) {
     const startMs = i * bucketMs;
-    const endMs = Math.min(spanMs, (i + 1) * bucketMs);
-    const items = attempts.filter(
-      (a) => a.elapsedInSessionMs >= startMs && a.elapsedInSessionMs < endMs,
+    const isLast = i === numBuckets - 1;
+    const endMs = isLast ? spanMs : Math.min(spanMs, (i + 1) * bucketMs);
+    const items = attempts.filter((a) =>
+      isLast
+        ? a.elapsedInSessionMs >= startMs
+        : a.elapsedInSessionMs >= startMs && a.elapsedInSessionMs < endMs,
     );
     const correct = items.filter((a) => a.correct);
     const wrong = items.filter((a) => !a.correct && !a.timedOut);
@@ -194,7 +202,8 @@ export interface HeatmapCell {
   readonly rowLabel: string;
   readonly colLabel: string;
   readonly count: number;
-  readonly medianMs: number;
+  readonly solvedCount: number;
+  readonly medianMs: number | null;
   readonly parMs: number;
   readonly mistakeRate: number;
   readonly deltaMs: number;
@@ -216,16 +225,17 @@ function makeCell(
 ): HeatmapCell {
   const solved = items.filter((a) => a.correct && !a.timedOut);
   const mistakes = items.filter((a) => a.wrongAttempts.length > 0 || !a.correct);
-  const med = solved.length > 0 ? Math.round(median(solved.map((a) => a.totalMs))) : 0;
+  const med = solved.length > 0 ? Math.round(median(solved.map((a) => a.totalMs))) : null;
   return {
     key: `${rowLabel}|${colLabel}`,
     rowLabel,
     colLabel,
     count: items.length,
+    solvedCount: solved.length,
     medianMs: med,
     parMs,
     mistakeRate: items.length > 0 ? mistakes.length / items.length : 0,
-    deltaMs: solved.length > 0 ? med - parMs : 0,
+    deltaMs: med !== null ? med - parMs : 0,
     drillTag,
   };
 }
