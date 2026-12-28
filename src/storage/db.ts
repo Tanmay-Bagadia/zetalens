@@ -131,6 +131,31 @@ export async function deleteSessionById(sessionId: string): Promise<void> {
   await tx.done;
 }
 
+export async function deleteSessionsByPrefix(prefix: string): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction(['sessions', 'attempts'], 'readwrite');
+  const sStore = tx.objectStore('sessions');
+  const aStore = tx.objectStore('attempts');
+
+  let sCursor = await sStore.openCursor();
+  while (sCursor) {
+    if (sCursor.key.startsWith(prefix)) {
+      await sCursor.delete();
+    }
+    sCursor = await sCursor.continue();
+  }
+
+  let aCursor = await aStore.openCursor();
+  while (aCursor) {
+    if (aCursor.value.sessionId.startsWith(prefix)) {
+      await aCursor.delete();
+    }
+    aCursor = await aCursor.continue();
+  }
+
+  await tx.done;
+}
+
 export async function setPreference<K extends keyof PreferencesMap>(
   key: K,
   value: PreferencesMap[K],

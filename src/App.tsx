@@ -26,7 +26,7 @@ export function App() {
     drillStyle: 'timed',
     targetPattern: null,
     banditPolicy: 'ucb1',
-    choiceMode: false,
+    choiceMode: true,
     classicBounds: DEFAULT_CLASSIC_BOUNDS,
   });
 
@@ -153,13 +153,14 @@ export function App() {
     setView('play');
   }, [config, controller, store.attempts]);
 
-  const handleSeedDemo = useMemo(() => {
-    if (!import.meta.env.DEV) return undefined;
-    return async () => {
-      const { createDevSeedData } = await import('./storage/devSeed');
-      const seeded = createDevSeedData();
-      await store.importData(seeded, 'merge');
-    };
+  const handleLoadSampleData = useCallback(async () => {
+    const { createDevSeedData } = await import('./storage/devSeed');
+    const seeded = createDevSeedData();
+    await store.importData(seeded, 'merge');
+  }, [store]);
+
+  const handleClearSampleData = useCallback(async () => {
+    await store.clearSampleData();
   }, [store]);
 
   const focusMode = view === 'play' && controller.state.status === 'RUNNING';
@@ -238,6 +239,9 @@ export function App() {
           onDrillPattern={handleDrillPattern}
           onStartAutoBandit={handleStartAutoBandit}
           onQuickPractice={handleQuickPractice}
+          hasSampleData={store.hasSampleData}
+          onLoadSampleData={handleLoadSampleData}
+          onClearSampleData={handleClearSampleData}
         />
       )}
 
@@ -248,7 +252,9 @@ export function App() {
           preferences={store.preferences}
           onDeleteSession={(id) => void store.removeSession(id)}
           onImport={store.importData}
-          onSeedDemo={handleSeedDemo}
+          hasSampleData={store.hasSampleData}
+          onLoadSampleData={handleLoadSampleData}
+          onClearSampleData={handleClearSampleData}
           onToggleStar={(k, m) => void store.toggleStarredMethod(k, m)}
           onDrillPattern={handleDrillPattern}
         />

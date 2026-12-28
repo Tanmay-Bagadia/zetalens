@@ -236,7 +236,7 @@ export function PlayView({
     config.mode === 'replay_slowest';
 
   return (
-    <main className="play-stage">
+    <main className={`play-stage ${isRunning ? 'play-stage--running' : ''}`}>
       <div className={`play-config ${isRunning ? 'play-config--hidden' : ''}`} aria-hidden={isRunning}>
         <div className="pill-row" role="group" aria-label="Training mode">
           <button
@@ -329,17 +329,6 @@ export function PlayView({
               </span>
               <button
                 type="button"
-                className={`pill ${!config.choiceMode ? 'pill--active' : ''}`}
-                onClick={() => {
-                  onSaveChoiceMode(false);
-                  onConfigChange({ ...config, choiceMode: false });
-                }}
-                tabIndex={isRunning ? -1 : 0}
-              >
-                Typed
-              </button>
-              <button
-                type="button"
                 className={`pill ${config.choiceMode ? 'pill--active' : ''}`}
                 onClick={() => {
                   onSaveChoiceMode(true);
@@ -348,6 +337,17 @@ export function PlayView({
                 tabIndex={isRunning ? -1 : 0}
               >
                 4-choice (1–4)
+              </button>
+              <button
+                type="button"
+                className={`pill ${!config.choiceMode ? 'pill--active' : ''}`}
+                onClick={() => {
+                  onSaveChoiceMode(false);
+                  onConfigChange({ ...config, choiceMode: false });
+                }}
+                tabIndex={isRunning ? -1 : 0}
+              >
+                Typed
               </button>
             </>
           )}
@@ -458,7 +458,9 @@ export function PlayView({
                 : config.mode === 'quant_sprint'
                   ? 'Mixed 2×2 multiplication, near-squares, clean decimals, friendly fractions, and missing operands.'
                   : config.mode === 'quant_80_in_8'
-                    ? '80 questions in 8 minutes. +1 correct, −1 wrong. Press Enter (or 1–4 in choice mode) to commit.'
+                    ? config.choiceMode
+                      ? '80 questions in 8 minutes. +1 correct, −1 wrong. Press 1–4 or tap an option to commit.'
+                      : '80 questions in 8 minutes. +1 correct, −1 wrong. Press Enter to commit.'
                     : config.mode === 'pattern_drill'
                       ? `Focused drill on ${PATTERN_LABELS[config.targetPattern ?? 'mul:x8']}.`
                       : config.mode === 'replay_slowest'
@@ -542,7 +544,13 @@ export function PlayView({
                   <input
                     ref={inputRef}
                     type="text"
-                    inputMode={sessionState.currentQuestion.integerOnly ? 'numeric' : 'text'}
+                    inputMode={
+                      sessionState.currentQuestion.integerOnly
+                        ? 'numeric'
+                        : sessionState.currentQuestion.kind === 'fraction_op'
+                          ? 'text'
+                          : 'decimal'
+                    }
                     autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="off"

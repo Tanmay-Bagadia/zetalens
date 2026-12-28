@@ -2,19 +2,19 @@
 
 Local-first, offline-capable mental math trainer, keystroke telemetry analyzer, and quant interview benchmark suite built with Vite, React, strict TypeScript, IndexedDB, and Workbox PWA caching.
 
-- **Live App:** https://tanmay-bagadia.github.io/zetamac-plugin/ *(standalone PWA, installable offline)*
-- **Releases:** https://github.com/Tanmay-Bagadia/zetamac-plugin/releases
+- **Live App:** https://tanmay-bagadia.github.io/zetalens/ *(standalone PWA, installable offline)*
+- **Releases:** https://github.com/Tanmay-Bagadia/zetalens/releases
 
 ## Training Modes
 
 - **Classic Zetamac (Default):** Exact default bounds (`2–100` addition/subtraction inverse, `2–12 × 2–100` multiplication/division inverse), zero-latency auto-advance (no `Enter` required), duration presets (`30s`–`300s`), and collapsible custom ranges. Question 1 appears only after the clock starts.
 - **Quant Sprint (`120s`):** Auto-advancing mix of `2×2` multiplication, near-squares, clean decimals (`.25`, `.5`, `.75`, `.125`, 1–2 dp), friendly fractions (denominators `2, 3, 4, 5, 6, 8, 10, 12`), and missing-operand equations (`66 × ? = 138.6`). Accepts canonical equivalents (`.5`, `0.5`, `1/2`).
-- **80-in-8 Simulation (`8:00`):** 80 questions, explicit commit (`Enter` or optional `1`–`4` 4-choice mode), `+1` correct / `−1` wrong, no skipping or going back, and empty-`Enter` guard against accidental penalties.
+- **80-in-8 Simulation (`8:00`):** 80 questions, defaults to Optiver-style **4-choice** (`1`–`4` or tap) with a `Typed` toggle (`Enter` to commit + empty-input guard), `+1` correct / `−1` wrong, no skipping or going back.
 - **Adaptive & Deliberate Drills:** Non-stationary UCB1 and Thompson sampling over a sliding 30-attempt window per pattern (single source of truth in IndexedDB so deletes/imports never desync and mastered skills decay), targeted pattern drills, `Replay slowest`, and untimed **Deliberate Mode** with on-demand method hints (`H`) and `End & save`.
 
 ## Analytics & Interview Benchmarks
 
-Open **Analytics** to switch between three clean views:
+Open **Analytics** (first-time visitors can click **Load sample data** to preview every chart and heatmap, then clear it in one click) to switch between three clean views:
 
 - **Overview:** Readiness strip across `Classic (120s)`, `Quant Sprint (120s)`, and `80-in-8 (Net)`, plain-English key takeaways, a simplified Slowest Patterns table in seconds, and collapsible `Adaptive settings` (`UCB1` / `Thompson`, `Window`, and `Drill share`).
 - **Benchmarks:** Score tiers (`Building` to `Elite`) highlighting your personal best, plus an 8-firm interview reference matrix covering **Optiver**, **Jane Street**, **IMC Trading**, **Flow Traders**, **Citadel / Citadel Securities**, **SIG (Susquehanna)**, **Akuna Capital**, and **DRW / HRT**.
@@ -67,8 +67,8 @@ npm run build
 Preview the exact GitHub Pages subpath build locally:
 
 ```bash
-VITE_BASE_PATH=/zetamac-plugin/ npm run build
-VITE_BASE_PATH=/zetamac-plugin/ npm run preview
+VITE_BASE_PATH=/zetalens/ npm run build
+VITE_BASE_PATH=/zetalens/ npm run preview
 ```
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [DESIGN.md](DESIGN.md) for module boundaries, telemetry invariants, and design tokens.

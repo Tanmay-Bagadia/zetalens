@@ -244,5 +244,5 @@ export const DEFAULT_PREFERENCES: PreferencesMap = {
   classicBounds: DEFAULT_CLASSIC_BOUNDS,
   durationSec: 120,
   banditPolicy: 'ucb1',
-  choiceMode80: false,
+  choiceMode80: true,
 };

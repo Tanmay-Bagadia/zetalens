@@ -8,12 +8,15 @@ import {
 } from '../engine/types';
 import {
   deleteSessionById,
+  deleteSessionsByPrefix,
   loadAllData,
   mergeImportedData,
   replaceAllData,
   saveSessionWithAttempts,
   setPreference,
 } from '../storage/db';
+
+const SAMPLE_PREFIX = 'seed-s-';
 
 export function useStore() {
   const [ready, setReady] = useState(false);
@@ -61,6 +64,17 @@ export function useStore() {
     setSessions((prev) => prev.filter((s) => s.id !== sessionId));
     setAttempts((prev) => prev.filter((a) => a.sessionId !== sessionId));
     await deleteSessionById(sessionId);
+  }, []);
+
+  const hasSampleData = useMemo(
+    () => sessions.some((s) => s.id.startsWith(SAMPLE_PREFIX)),
+    [sessions],
+  );
+
+  const clearSampleData = useCallback(async () => {
+    setSessions((prev) => prev.filter((s) => !s.id.startsWith(SAMPLE_PREFIX)));
+    setAttempts((prev) => prev.filter((a) => !a.sessionId.startsWith(SAMPLE_PREFIX)));
+    await deleteSessionsByPrefix(SAMPLE_PREFIX);
   }, []);
 
   const updatePref = useCallback(
@@ -123,6 +137,8 @@ export function useStore() {
     setError,
     persistSession,
     removeSession,
+    hasSampleData,
+    clearSampleData,
     updatePref,
     toggleStarredMethod,
     importData,
