@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { getSessionElapsedMs } from './analytics';
 import {
   COMPANY_BENCHMARKS,
   buildSessionDiagnosis,
+  computeReadinessOverview,
   evaluateCompanyStatus,
   evaluateSessionBenchmark,
   formatDeltaSpeed,
@@ -58,20 +60,22 @@ describe('benchmarks and plain-English diagnostics', () => {
     expect(classic120).not.toBeNull();
     expect(classic120!.isExtrapolated).toBe(false);
     expect(classic120!.isCustomBounds).toBe(false);
+    expect(classic120!.isOfficial).toBe(true);
     expect(classic120!.tier.id).toBe('ready');
     expect(classic120!.nextTier?.id).toBe('strong');
-    expect(classic120!.pointsToNext).toBe(10);
+    expect(classic120!.pointsToNext).toBe(15);
 
-    // 60s run extrapolated to 120s
+    // 60s run extrapolated to 120s is NOT official
     const classic60 = evaluateSessionBenchmark(makeSession({ mode: 'classic', durationMs: 60_000, correctCount: 36 }));
     expect(classic60!.isExtrapolated).toBe(true);
+    expect(classic60!.isOfficial).toBe(false);
     expect(classic60!.score).toBe(72);
-    expect(classic60!.tier.id).toBe('strong');
+    expect(classic60!.tier.id).toBe('ready');
 
-    // Custom bounds flag
+    // Custom bounds flag is NOT official
     const customBoundsSession = makeSession({
       mode: 'classic',
-      correctCount: 80,
+      correctCount: 95,
       config: {
         mode: 'classic',
         durationMs: 120_000,
@@ -83,18 +87,106 @@ describe('benchmarks and plain-English diagnostics', () => {
         classicBounds: { ...DEFAULT_CLASSIC_BOUNDS, ops: ['add'] },
       },
     });
-    expect(evaluateSessionBenchmark(customBoundsSession)!.isCustomBounds).toBe(true);
+    const customEval = evaluateSessionBenchmark(customBoundsSession)!;
+    expect(customEval.isCustomBounds).toBe(true);
+    expect(customEval.isOfficial).toBe(false);
+    expect(customEval.tier.id).toBe('elite');
 
     // 80-in-8 negative score and passing cutoff (55+)
     const eightyNeg = evaluateSessionBenchmark(makeSession({ mode: 'quant_80_in_8', durationMs: 480_000, netScore: -4, correctCount: 2, wrongCount: 6 }));
     expect(eightyNeg!.tier.id).toBe('building');
     const eightyPass = evaluateSessionBenchmark(makeSession({ mode: 'quant_80_in_8', durationMs: 480_000, netScore: 55, correctCount: 57, wrongCount: 2 }));
     expect(eightyPass!.tier.id).toBe('ready');
+    expect(eightyPass!.isOfficial).toBe(true);
     expect(eightyPass!.nextTier?.minScore).toBe(65);
 
     // Quant Sprint
     const sprint = evaluateSessionBenchmark(makeSession({ mode: 'quant_sprint', durationMs: 120_000, correctCount: 39 }));
     expect(sprint!.tier.id).toBe('strong');
+    expect(sprint!.isOfficial).toBe(true);
+  });
+
+  it('excludes 30s extrapolated and custom-bounds sessions from readiness & firm badges', () => {
+    const shortClassic = makeSession({ id: 'c30', mode: 'classic', durationMs: 30_000, correctCount: 22 }); // 88 proj
+    const shortSprint = makeSession({ id: 'q30', mode: 'quant_sprint', durationMs: 30_000, correctCount: 15 }); // 60 proj
+    const customClassic = makeSession({
+      id: 'ccustom',
+      mode: 'classic',
+      correctCount: 99,
+      config: {
+        mode: 'classic',
+        durationMs: 120_000,
+        questionLimit: null,
+        drillStyle: 'timed',
+        targetPattern: null,
+        banditPolicy: 'ucb1',
+        choiceMode: false,
+        classicBounds: { ...DEFAULT_CLASSIC_BOUNDS, addMaxA: 5, addMaxB: 5 },
+      },
+    });
+    const overview = computeReadinessOverview([shortClassic, shortSprint, customClassic], [], []);
+    expect(overview.bestByCategory.classic).toBeUndefined();
+    expect(overview.bestByCategory.quant_sprint).toBeUndefined();
+    const classicCard = overview.categories.find((c) => c.category === 'classic')!;
+    expect(classicCard.sessionCount).toBe(0);
+    expect(classicCard.unqualifiedCount).toBe(2);
+    const citadel = COMPANY_BENCHMARKS.find((c) => c.id === 'citadel')!;
+    expect(evaluateCompanyStatus(citadel, overview.bestByCategory)).toBe('untested');
+  });
+
+  it('does not blame typing on a 0-score session and computes actual elapsed time', () => {
+    const zeroSession = makeSession({
+      mode: 'classic',
+      durationMs: 30_000,
+      correctCount: 0,
+      timeoutCount: 1,
+      medianTotalMs: 0,
+      medianThinkMs: 0,
+      medianTypeMs: 0,
+    });
+    const dummyAttempt: AttemptRecord = {
+      id: 'z1',
+      sessionId: 's-test',
+      index: 0,
+      timestamp: 1000,
+      mode: 'classic',
+      op: 'add',
+      kind: 'standard',
+      display: '12 + 13',
+      canonicalKey: 'add|standard|12/1|13/1|25/1',
+      left: serializeRational(fromInt(12)),
+      right: serializeRational(fromInt(13)),
+      eqResult: serializeRational(fromInt(25)),
+      answer: serializeRational(fromInt(25)),
+      integerOnly: true,
+      acceptedForms: ['25'],
+      patternTags: ['add:no_carry'],
+      primaryTag: 'add:no_carry',
+      elapsedInSessionMs: 0,
+      totalMs: 30_000,
+      thinkMs: 30_000,
+      typeMs: 0,
+      wrongAttempts: [],
+      correct: false,
+      timedOut: true,
+      stalled: false,
+      hintUsed: false,
+      backspaceCount: 0,
+    };
+    const diag = buildSessionDiagnosis(zeroSession, [dummyAttempt]);
+    expect(diag.summary.toLowerCase()).not.toContain('typing');
+    expect(diag.summary.toLowerCase()).toContain('no solved');
+
+    const early80 = makeSession({
+      mode: 'quant_80_in_8',
+      durationMs: 480_000,
+      startedAt: 10_000,
+      endedAt: 65_000,
+      correctCount: 25,
+      wrongCount: 55,
+      netScore: -30,
+    });
+    expect(getSessionElapsedMs(early80)).toBe(55_000);
   });
 
   it('evaluates company status across untested, building, close, and meets', () => {

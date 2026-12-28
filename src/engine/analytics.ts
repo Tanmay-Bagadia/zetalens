@@ -14,7 +14,27 @@ import type {
   FatigueBucket,
   Operation,
   PatternTag,
+  SessionRecord,
 } from './types';
+
+/**
+ * Returns actual elapsed duration in ms for a session:
+ * - For timed sessions (e.g. 80-in-8 finished early in 55s), caps wall elapsed at allotted durationMs.
+ * - For untimed deliberate sessions, uses actual elapsed wall time (30s fallback if unavailable).
+ */
+export function getSessionElapsedMs(session: SessionRecord): number {
+  const rawElapsed =
+    session.endedAt > session.startedAt
+      ? Math.max(1000, session.endedAt - session.startedAt)
+      : null;
+  if (session.config.durationMs !== null) {
+    if (rawElapsed !== null) {
+      return Math.min(session.config.durationMs, rawElapsed);
+    }
+    return session.config.durationMs;
+  }
+  return rawElapsed ?? 30_000;
+}
 
 export const STALL_MULTIPLIER = STALL_MEDIAN_MULTIPLIER;
 export const MIN_SAMPLES_FOR_USER_MEDIAN = MIN_SAMPLES_FOR_STATS;
@@ -361,6 +381,9 @@ export function buildQuantHeatmap(attempts: readonly AttemptRecord[]): Operation
   const tags: PatternTag[] = [
     'mul:2x2_general',
     'mul:2x2_near_sq',
+    'quant:percent',
+    'quant:place_value',
+    'quant:square',
     'quant:decimal_quarter',
     'quant:decimal_eighth',
     'quant:decimal_1dp',

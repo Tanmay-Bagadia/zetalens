@@ -8,6 +8,7 @@ import {
   generateForPattern,
   generateQuantSprintQuestion,
   makeCooldownBuffer,
+  normalizeClassicBounds,
   pushCooldown,
 } from './generators';
 import { eq, isInteger, parseUserAnswer, toSafeInt } from './rational';
@@ -113,6 +114,55 @@ describe('problem generators', () => {
         expect(q.primaryTag).toBe(tag);
         cooldown = pushCooldown(cooldown, q.canonicalKey);
       }
+    }
+  });
+
+  it('swaps reversed Classic bounds and clamps operands >= 1', () => {
+    const normalized = normalizeClassicBounds({
+      addMinA: 100,
+      addMaxA: 2,
+      addMinB: 0,
+      addMaxB: 0,
+      mulMinA: 12,
+      mulMaxA: 3,
+      mulMinB: 0,
+      mulMaxB: 50,
+      ops: ['add', 'mul'],
+    });
+    expect(normalized.addMinA).toBe(2);
+    expect(normalized.addMaxA).toBe(100);
+    expect(normalized.addMinB).toBe(1);
+    expect(normalized.addMaxB).toBe(1);
+    expect(normalized.mulMinA).toBe(3);
+    expect(normalized.mulMaxA).toBe(12);
+    expect(normalized.mulMinB).toBe(1);
+    expect(normalized.mulMaxB).toBe(50);
+  });
+
+  it('builds operation-aware non-cheesable 80-in-8 distractors', () => {
+    const rng = createSeededRng(2027);
+    let cooldown = makeCooldownBuffer();
+    for (let i = 0; i < 200; i += 1) {
+      const q = generate80In8Question(rng, cooldown, true);
+      expect(q.choices).toHaveLength(4);
+      const parsed = q.choices!.map((c) => parseUserAnswer(c, q.integerOnly)!);
+      if (q.integerOnly && q.op === 'mul') {
+        const ansInt = toSafeInt(q.answer)!;
+        const ansUnits = Math.abs(ansInt) % 10;
+        const ansParity = Math.abs(ansInt) % 2;
+        for (const p of parsed) {
+          const val = toSafeInt(p)!;
+          expect(Math.abs(val) % 2, `parity mismatch on ${q.display}: ${q.choices!.join(', ')}`).toBe(ansParity);
+          expect(Math.abs(val) % 10, `units mismatch on ${q.display}: ${q.choices!.join(', ')}`).toBe(ansUnits);
+        }
+      }
+      if (!q.integerOnly && q.kind === 'decimal_op' && q.answer.d === 2n) {
+        // Every .5 answer distractor keeps .5 precision
+        for (const p of parsed) {
+          expect(p.d, `decimal precision mismatch on ${q.display}: ${q.choices!.join(', ')}`).toBe(2n);
+        }
+      }
+      cooldown = pushCooldown(cooldown, q.canonicalKey);
     }
   });
 });

@@ -1,6 +1,7 @@
 import { classifyQuestion, countBorrows, countCarries } from './classifier';
 import { COOLDOWN_SIZE, MAX_GEN_RETRIES } from './config';
 import {
+  abs,
   add,
   decimalPlaces,
   div,
@@ -10,9 +11,12 @@ import {
   fromFraction,
   fromInt,
   getAcceptedForms,
+  isInteger,
   isTerminatingDecimal,
   mul,
+  pow10,
   sub,
+  toSafeInt,
 } from './rational';
 import type { Rng } from './rng';
 import {
@@ -111,7 +115,16 @@ function buildQuestion(params: {
   const acceptedForms = getAcceptedForms(params.answer, params.integerOnly, preferFraction);
   const choices =
     params.withChoices && params.rng
-      ? buildChoices(params.answer, params.integerOnly, preferFraction, params.rng)
+      ? buildChoices({
+          op: params.op,
+          kind: params.kind,
+          left: params.left,
+          right: params.right,
+          answer: params.answer,
+          integerOnly: params.integerOnly,
+          preferFraction,
+          rng: params.rng,
+        })
       : undefined;
 
   return {
@@ -133,54 +146,162 @@ function buildQuestion(params: {
   };
 }
 
-function buildChoices(answer: Rational, integerOnly: boolean, preferFraction: boolean, rng: Rng): string[] {
+function buildChoices(params: {
+  op: Operation;
+  kind: QuestionKind;
+  left: Rational;
+  right: Rational;
+  answer: Rational;
+  integerOnly: boolean;
+  preferFraction: boolean;
+  rng: Rng;
+}): string[] {
+  const { op, left, right, answer, integerOnly, preferFraction, rng } = params;
   const candidates: Rational[] = [answer];
-  const offsets: Rational[] = integerOnly
-    ? [fromInt(1), fromInt(-1), fromInt(10), fromInt(-10), fromInt(2), fromInt(-2), fromInt(9), fromInt(-9), fromInt(11), fromInt(-11), fromInt(20), fromInt(-20)]
-    : preferFraction
-      ? [
-          fromFraction(1, answer.d),
-          fromFraction(-1, answer.d),
-          fromFraction(1, Math.max(2, Number(answer.d > 24n ? 4n : answer.d))),
-          fromFraction(2, answer.d),
-          fromFraction(-2, answer.d),
-          fromInt(1),
-          fromFraction(1, 2),
-          fromFraction(1, 4),
-        ]
-      : [
-          fromFraction(1, 10),
-          fromFraction(-1, 10),
-          fromInt(1),
-          fromInt(-1),
-          fromFraction(1, 4),
-          fromFraction(-1, 4),
-          fromFraction(1, 2),
-          fromFraction(-1, 2),
-          fromInt(10),
-          fromInt(-10),
-        ];
+  const ansAbs = abs(answer);
+  const ansInt = toSafeInt(answer);
+  const ansAbsInt = toSafeInt(ansAbs);
+  const isPositive = answer.n > 0n;
+
+  let offsets: Rational[];
+  if (integerOnly && ansInt !== null) {
+    if (op === 'mul') {
+      const baseMulOffsets: number[] = [10, -10, 20, -20, 30, -30, 40, -40];
+      const small = Math.min(
+        Math.abs(toSafeInt(left) ?? 0),
+        Math.abs(toSafeInt(right) ?? 0),
+      );
+      if (small >= 2 && small <= 9 && !baseMulOffsets.includes(small * 10)) {
+        baseMulOffsets.push(small * 10, -small * 10);
+      }
+      if (Math.abs(ansInt) >= 120) {
+        baseMulOffsets.push(100, -100, 200, -200);
+      }
+      if (Math.abs(ansInt) >= 500) {
+        baseMulOffsets.push(10, -10, 20, -20, 50, -50);
+      }
+      offsets = baseMulOffsets.map((v) => fromInt(v));
+    } else if (op === 'add' || op === 'sub') {
+      offsets = [10, -10, 20, -20, 2, -2, 100, -100, 4, -4, 30, -30, 1, -1].map((v) => fromInt(v));
+    } else {
+      // Division: realistic quotient slips
+      const evenLarge = Math.abs(ansInt) >= 10 && ansInt % 2 === 0;
+      offsets = (
+        evenLarge
+          ? [2, -2, 4, -4, 10, -10, 20, -20, 6, -6, 1, -1]
+          : [1, -1, 2, -2, 10, -10, 5, -5, 3, -3, 4, -4]
+      ).map((v) => fromInt(v));
+    }
+  } else if (preferFraction) {
+    const d = answer.d > 1n ? answer.d : 2n;
+    const dNum = Number(d > 48n ? 4n : d);
+    offsets = [
+      fromFraction(1, dNum),
+      fromFraction(-1, dNum),
+      fromFraction(2, dNum),
+      fromFraction(-2, dNum),
+      fromFraction(3, dNum),
+      fromFraction(-3, dNum),
+      fromFraction(1, dNum * 2),
+      fromFraction(-1, dNum * 2),
+      fromInt(1),
+      fromInt(-1),
+      fromFraction(1, 2),
+      fromFraction(-1, 2),
+    ];
+  } else {
+    const dp = decimalPlaces(answer) ?? 1;
+    if (dp === 0) {
+      const large = ansAbsInt !== null && ansAbsInt >= 30;
+      offsets = (large ? [1, -1, 2, -2, 10, -10, 20, -20] : [1, -1, 2, -2, 3, -3, 4, -4]).map((v) =>
+        fromInt(v),
+      );
+    } else if (answer.d === 2n) {
+      // Preserve .5 tenths digit strictly; avoid wild -10 swings on small values
+      const large = cmpSmallInt(ansAbs, 25);
+      offsets = (large ? [1, -1, 2, -2, 3, -3, 10, -10] : [1, -1, 2, -2, 3, -3, 4, -4]).map((v) =>
+        fromInt(v),
+      );
+    } else if (answer.d === 4n) {
+      offsets = [
+        fromFraction(1, 2),
+        fromFraction(-1, 2),
+        fromInt(1),
+        fromInt(-1),
+        fromInt(2),
+        fromInt(-2),
+        fromFraction(3, 2),
+        fromFraction(-3, 2),
+        fromFraction(1, 4),
+        fromFraction(-1, 4),
+      ];
+    } else if (dp === 1) {
+      const large = cmpSmallInt(ansAbs, 25);
+      offsets = [
+        fromFraction(1, 10),
+        fromFraction(-1, 10),
+        fromFraction(2, 10),
+        fromFraction(-2, 10),
+        fromInt(1),
+        fromInt(-1),
+        fromInt(2),
+        fromInt(-2),
+        fromFraction(3, 10),
+        fromFraction(-3, 10),
+        ...(large ? [fromInt(10), fromInt(-10)] : []),
+      ];
+    } else {
+      offsets = [
+        fromFraction(1, 100),
+        fromFraction(-1, 100),
+        fromFraction(2, 100),
+        fromFraction(-2, 100),
+        fromFraction(1, 10),
+        fromFraction(-1, 10),
+        fromFraction(2, 10),
+        fromFraction(-2, 10),
+        fromInt(1),
+        fromInt(-1),
+      ];
+    }
+  }
 
   const shuffledOffsets = rng.shuffle(offsets);
   for (const delta of shuffledOffsets) {
     if (candidates.length >= 4) break;
     const alt = add(answer, delta);
     if (answer.n >= 0n && alt.n < 0n) continue;
+    if (isPositive && alt.n === 0n) continue;
     if (candidates.some((c) => eq(c, alt))) continue;
     if (!preferFraction && !integerOnly && !isTerminatingDecimal(alt)) continue;
     candidates.push(alt);
   }
 
+  // Fallback loop preserves parity/units digit for multiplication and decimal precision for decimals
   let bump = 1;
   while (candidates.length < 4 && bump <= 40) {
-    const alt = add(answer, fromInt(bump));
-    if (!candidates.some((c) => eq(c, alt))) {
+    const stepVal =
+      integerOnly && op === 'mul'
+        ? fromInt(bump * 10)
+        : integerOnly
+          ? fromInt(bump * 2)
+          : preferFraction
+            ? fromFraction(bump, answer.d)
+            : answer.d === 2n
+              ? fromInt(bump)
+              : fromFraction(bump, pow10(decimalPlaces(answer) ?? 1));
+    const alt = add(answer, stepVal);
+    if (!candidates.some((c) => eq(c, alt)) && (isPositive ? alt.n > 0n : true)) {
       candidates.push(alt);
     }
     bump += 1;
   }
 
   return rng.shuffle(candidates).map((c) => formatCanonical(c, preferFraction));
+}
+
+function cmpSmallInt(r: Rational, threshold: number): boolean {
+  return r.n >= BigInt(threshold) * r.d;
 }
 
 function sampleWithCooldown(
@@ -203,14 +324,14 @@ function sampleWithCooldown(
 }
 
 export function normalizeClassicBounds(bounds: ClassicBounds): ClassicBounds {
-  const addMinA = Math.max(0, Math.min(bounds.addMinA, bounds.addMaxA));
-  const addMaxA = Math.max(addMinA, bounds.addMaxA);
-  const addMinB = Math.max(0, Math.min(bounds.addMinB, bounds.addMaxB));
-  const addMaxB = Math.max(addMinB, bounds.addMaxB);
+  const addMinA = Math.max(1, Math.min(bounds.addMinA, bounds.addMaxA));
+  const addMaxA = Math.max(1, Math.max(bounds.addMinA, bounds.addMaxA));
+  const addMinB = Math.max(1, Math.min(bounds.addMinB, bounds.addMaxB));
+  const addMaxB = Math.max(1, Math.max(bounds.addMinB, bounds.addMaxB));
   const mulMinA = Math.max(1, Math.min(bounds.mulMinA, bounds.mulMaxA));
-  const mulMaxA = Math.max(mulMinA, bounds.mulMaxA);
+  const mulMaxA = Math.max(1, Math.max(bounds.mulMinA, bounds.mulMaxA));
   const mulMinB = Math.max(1, Math.min(bounds.mulMinB, bounds.mulMaxB));
-  const mulMaxB = Math.max(mulMinB, bounds.mulMaxB);
+  const mulMaxB = Math.max(1, Math.max(bounds.mulMinB, bounds.mulMaxB));
   const ops = bounds.ops.length > 0 ? bounds.ops : DEFAULT_CLASSIC_BOUNDS.ops;
   return { addMinA, addMaxA, addMinB, addMaxB, mulMinA, mulMaxA, mulMinB, mulMaxB, ops };
 }
@@ -566,14 +687,125 @@ function sampleMissingOperand(rng: Rng, mode: GameMode, withChoices: boolean): Q
   });
 }
 
+function samplePercent(rng: Rng, mode: GameMode, withChoices: boolean): Question {
+  const presets: readonly { pctLabel: string; num: number; den: number; baseStep: number; minK: number; maxK: number }[] = [
+    { pctLabel: '5', num: 1, den: 20, baseStep: 20, minK: 2, maxK: 30 },
+    { pctLabel: '10', num: 1, den: 10, baseStep: 10, minK: 3, maxK: 95 },
+    { pctLabel: '12.5', num: 1, den: 8, baseStep: 8, minK: 2, maxK: 40 },
+    { pctLabel: '15', num: 3, den: 20, baseStep: 20, minK: 2, maxK: 25 },
+    { pctLabel: '20', num: 1, den: 5, baseStep: 5, minK: 4, maxK: 60 },
+    { pctLabel: '25', num: 1, den: 4, baseStep: 4, minK: 5, maxK: 80 },
+    { pctLabel: '30', num: 3, den: 10, baseStep: 10, minK: 2, maxK: 45 },
+    { pctLabel: '35', num: 7, den: 20, baseStep: 20, minK: 2, maxK: 20 },
+    { pctLabel: '40', num: 2, den: 5, baseStep: 5, minK: 4, maxK: 50 },
+    { pctLabel: '45', num: 9, den: 20, baseStep: 20, minK: 2, maxK: 20 },
+    { pctLabel: '60', num: 3, den: 5, baseStep: 5, minK: 4, maxK: 40 },
+    { pctLabel: '75', num: 3, den: 4, baseStep: 4, minK: 4, maxK: 50 },
+    { pctLabel: '80', num: 4, den: 5, baseStep: 5, minK: 4, maxK: 40 },
+    { pctLabel: '120', num: 6, den: 5, baseStep: 5, minK: 4, maxK: 30 },
+  ];
+  const p = rng.pick(presets);
+  const k = rng.int(p.minK, p.maxK);
+  const base = k * p.baseStep;
+  const left = fromFraction(p.num, p.den);
+  const right = fromInt(base);
+  const ans = mul(left, right);
+  return buildQuestion({
+    mode,
+    op: 'mul',
+    kind: 'decimal_op',
+    left,
+    right,
+    eqResult: ans,
+    answer: ans,
+    integerOnly: isInteger(ans),
+    display: `${p.pctLabel}% of ${base}`,
+    withChoices,
+    rng,
+    forcePrimaryTag: 'quant:percent',
+  });
+}
+
+function samplePlaceValue(rng: Rng, mode: GameMode, withChoices: boolean): Question {
+  const variant = rng.int(0, 1);
+  if (variant === 0) {
+    // Multiplication trap: e.g. 0.04 * 2500 or 450 * 0.02
+    const small = fromFraction(rng.pick([2, 3, 4, 5, 6, 8, 12, 15, 25]), rng.pick([10, 100, 1000]));
+    const big = fromInt(rng.int(2, 35) * rng.pick([10, 100, 1000]));
+    const swap = rng.bool(0.5);
+    const left = swap ? big : small;
+    const right = swap ? small : big;
+    const ans = mul(left, right);
+    return buildQuestion({
+      mode,
+      op: 'mul',
+      kind: 'decimal_op',
+      left,
+      right,
+      eqResult: ans,
+      answer: ans,
+      integerOnly: isInteger(ans),
+      withChoices,
+      rng,
+      forcePrimaryTag: 'quant:place_value',
+    });
+  }
+  // Division trap: e.g. 3.6 / 0.06 or 240 / 0.08
+  const divisorDen = rng.pick([10, 100]);
+  const divisorNum = rng.pick([2, 3, 4, 5, 6, 8, 12]);
+  const divisor = fromFraction(divisorNum, divisorDen);
+  const quotient = fromInt(rng.int(3, 45) * rng.pick([1, 10]));
+  const dividend = mul(divisor, quotient);
+  return buildQuestion({
+    mode,
+    op: 'div',
+    kind: 'decimal_op',
+    left: dividend,
+    right: divisor,
+    eqResult: quotient,
+    answer: quotient,
+    integerOnly: isInteger(quotient),
+    withChoices,
+    rng,
+    forcePrimaryTag: 'quant:place_value',
+  });
+}
+
+const SQUARE_BASES = [
+  13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 35, 45, 55, 65, 75, 85, 95,
+] as const;
+
+function sampleSquare(rng: Rng, mode: GameMode, withChoices: boolean): Question {
+  const n = rng.pick(SQUARE_BASES);
+  const r = fromInt(n);
+  const ans = mul(r, r);
+  return buildQuestion({
+    mode,
+    op: 'mul',
+    kind: 'standard',
+    left: r,
+    right: r,
+    eqResult: ans,
+    answer: ans,
+    integerOnly: true,
+    display: `${n}\u00b2`,
+    withChoices,
+    rng,
+    forcePrimaryTag: 'quant:square',
+  });
+}
+
 function sampleQuantOnce(rng: Rng, mode: GameMode, withChoices: boolean): Question {
   const roll = rng.int(0, 99);
-  if (roll < 18) return sampleQuant2x2(rng, mode, withChoices);
-  if (roll < 32) return sampleNearSquare(rng, mode, withChoices);
-  if (roll < 48) return sampleQuarterDecimal(rng, mode, withChoices);
-  if (roll < 58) return sampleEighthDecimal(rng, mode, withChoices);
-  if (roll < 70) return sampleDecimal1dp2dp(rng, rng.bool(0.6) ? 1 : 2, mode, withChoices);
-  if (roll < 84) return sampleFriendlyFraction(rng, mode, withChoices);
+  if (roll < 10) return sampleQuant2x2(rng, mode, withChoices);
+  if (roll < 22) return samplePercent(rng, mode, withChoices);
+  if (roll < 32) return samplePlaceValue(rng, mode, withChoices);
+  if (roll < 40) return sampleSquare(rng, mode, withChoices);
+  if (roll < 50) return sampleNearSquare(rng, mode, withChoices);
+  if (roll < 62) return sampleQuarterDecimal(rng, mode, withChoices);
+  if (roll < 70) return sampleEighthDecimal(rng, mode, withChoices);
+  if (roll < 79) return sampleDecimal1dp2dp(rng, rng.bool(0.6) ? 1 : 2, mode, withChoices);
+  if (roll < 89) return sampleFriendlyFraction(rng, mode, withChoices);
   return sampleMissingOperand(rng, mode, withChoices);
 }
 
@@ -760,6 +992,18 @@ function samplePatternOnce(tag: PatternTag, rng: Rng, mode: GameMode): Question 
   }
   if (tag === 'quant:fraction_friendly') {
     const q = sampleFriendlyFraction(rng, mode, false);
+    return { ...q, primaryTag: tag };
+  }
+  if (tag === 'quant:percent') {
+    const q = samplePercent(rng, mode, false);
+    return { ...q, primaryTag: tag };
+  }
+  if (tag === 'quant:place_value') {
+    const q = samplePlaceValue(rng, mode, false);
+    return { ...q, primaryTag: tag };
+  }
+  if (tag === 'quant:square') {
+    const q = sampleSquare(rng, mode, false);
     return { ...q, primaryTag: tag };
   }
   if (tag === 'quant:missing_op') {

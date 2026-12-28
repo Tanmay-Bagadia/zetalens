@@ -59,6 +59,7 @@ export interface NormalizedSessionScore {
   readonly rawScore: number;
   readonly isExtrapolated: boolean;
   readonly isCustomBounds: boolean;
+  readonly isOfficial: boolean;
 }
 
 export interface SessionBenchmarkEval {
@@ -67,6 +68,7 @@ export interface SessionBenchmarkEval {
   readonly rawScore: number;
   readonly isExtrapolated: boolean;
   readonly isCustomBounds: boolean;
+  readonly isOfficial: boolean;
   readonly tier: BenchmarkTier;
   readonly nextTier: BenchmarkTier | null;
   readonly pointsToNext: number;
@@ -80,6 +82,7 @@ export interface CategoryReadiness {
   readonly shortLabel: string;
   readonly unit: 'pts' | 'net';
   readonly sessionCount: number;
+  readonly unqualifiedCount: number;
   readonly bestScore: number | null;
   readonly recentScore: number | null;
   readonly bestTier: BenchmarkTier | null;
@@ -122,55 +125,55 @@ export const CATEGORY_BENCHMARKS: Record<BenchmarkCategory, CategoryBenchmark> =
     shortLabel: 'Classic (120s)',
     formatNote: 'Default bounds, auto-advance',
     unit: 'pts',
-    targetLine: 55,
-    targetLabel: '55+ Ready',
-    bestReference: '70–85+ (top firms) · 100+ (peak)',
+    targetLine: 60,
+    targetLabel: '60+ Ready',
+    bestReference: '75–95+ (top firms) · 100+ (peak)',
     scaleMin: 20,
-    scaleMax: 100,
-    ticks: [40, 55, 70, 85],
+    scaleMax: 110,
+    ticks: [45, 60, 75, 95],
     tiers: [
       {
         id: 'building',
         label: 'Building',
         minScore: 0,
-        maxScore: 39,
-        paceLabel: '> 3.0s/q',
+        maxScore: 44,
+        paceLabel: '> 2.7s/q',
         tone: 'bad',
         note: 'Focus on instant recall of core add/sub/mul facts before pushing speed.',
       },
       {
         id: 'baseline',
         label: 'Baseline',
-        minScore: 40,
-        maxScore: 54,
-        paceLabel: '2.2–3.0s/q',
+        minScore: 45,
+        maxScore: 59,
+        paceLabel: '2.0–2.7s/q',
         tone: 'warn',
         note: 'Mid-prep pace; still tight under timed online screening clocks.',
       },
       {
         id: 'ready',
         label: 'Interview Ready',
-        minScore: 55,
-        maxScore: 69,
-        paceLabel: '1.7–2.2s/q',
+        minScore: 60,
+        maxScore: 74,
+        paceLabel: '1.6–2.0s/q',
         tone: 'good',
-        note: 'Competitive baseline for most prop trading and quant screens (Citadel, SIG, DRW, Akuna).',
+        note: 'Basic arithmetic fluency floor for trading and quant prep.',
       },
       {
         id: 'strong',
         label: 'Strong',
-        minScore: 70,
-        maxScore: 84,
-        paceLabel: '1.4–1.7s/q',
+        minScore: 75,
+        maxScore: 94,
+        paceLabel: '1.3–1.6s/q',
         tone: 'good',
-        note: 'Comfortable speed margin for top market makers (Optiver, Jane Street, IMC, Flow Traders).',
+        note: 'Competitive speed margin across market-making and prop trading prep.',
       },
       {
         id: 'elite',
         label: 'Elite',
-        minScore: 85,
+        minScore: 95,
         maxScore: null,
-        paceLabel: '< 1.4s/q',
+        paceLabel: '< 1.3s/q',
         tone: 'good',
         note: 'Top-percentile speed. Diminishing returns past ~80—shift extra prep to 80-in-8 accuracy & EV.',
       },
@@ -307,32 +310,12 @@ export const COMPANY_BENCHMARKS: readonly CompanyBenchmark[] = [
     eightyIn8Pass: 55,
     eightyIn8Strong: 68,
     quantSprintTarget: 32,
-    focus: 'Zero reckless guesses; fractions, decimals, and missing operands.',
-  },
-  {
-    id: 'jane-street',
-    company: 'Jane Street',
-    format: 'Live mental math inside EV & market-making rounds',
-    classicTarget: 65,
-    eightyIn8Pass: null,
-    eightyIn8Strong: null,
-    quantSprintTarget: 35,
-    focus: 'Calculating aloud accurately while keeping working memory free for probability.',
-  },
-  {
-    id: 'imc',
-    company: 'IMC Trading',
-    format: 'Timed numerical & sequence OAs',
-    classicTarget: 60,
-    eightyIn8Pass: 55,
-    eightyIn8Strong: null,
-    quantSprintTarget: 30,
-    focus: 'High accuracy under strict clocks plus number-sequence pattern speed.',
+    focus: 'Zero reckless guesses; percentages, fractions, decimals, and missing operands.',
   },
   {
     id: 'flow-traders',
     company: 'Flow Traders',
-    format: 'Speed arithmetic + negative-marked trading screen',
+    format: 'Negative-marked trading arithmetic screen',
     classicTarget: 65,
     eightyIn8Pass: 58,
     eightyIn8Strong: null,
@@ -340,20 +323,40 @@ export const COMPANY_BENCHMARKS: readonly CompanyBenchmark[] = [
     focus: 'Discipline under negative marking and fast fraction-to-decimal conversion.',
   },
   {
-    id: 'citadel',
-    company: 'Citadel / Citadel Securities',
-    format: 'Quant OA + high-pressure probability rounds',
+    id: 'imc',
+    company: 'IMC Trading',
+    format: 'Number sequences, logic & probability OAs (no 80-in-8)',
     classicTarget: 60,
     eightyIn8Pass: null,
     eightyIn8Strong: null,
     quantSprintTarget: 30,
-    focus: 'Fast, calm precision alongside probability, stats, and coding.',
+    focus: 'Arithmetic speed is only a fluency baseline; focus heavily on sequence & OA reasoning.',
+  },
+  {
+    id: 'jane-street',
+    company: 'Jane Street',
+    format: 'Live EV, probability & market-making interviews (no speed OA)',
+    classicTarget: 65,
+    eightyIn8Pass: null,
+    eightyIn8Strong: null,
+    quantSprintTarget: 35,
+    focus: 'Calculating aloud accurately while keeping working memory free for probability.',
+  },
+  {
+    id: 'citadel',
+    company: 'Citadel / Citadel Securities',
+    format: 'Coding, probability & stats rounds (no speed OA)',
+    classicTarget: 60,
+    eightyIn8Pass: null,
+    eightyIn8Strong: null,
+    quantSprintTarget: 30,
+    focus: 'Fluency pace reference only; screens center on probability, stats, and coding.',
   },
   {
     id: 'sig',
     company: 'SIG (Susquehanna)',
-    format: 'Mental math + poker / game-theory screens',
-    classicTarget: 55,
+    format: 'Probability, poker & game-theory rounds (no speed OA)',
+    classicTarget: 60,
     eightyIn8Pass: null,
     eightyIn8Strong: null,
     quantSprintTarget: 28,
@@ -362,9 +365,9 @@ export const COMPANY_BENCHMARKS: readonly CompanyBenchmark[] = [
   {
     id: 'akuna',
     company: 'Akuna Capital',
-    format: 'Timed math, sequences & combinatorics OA',
-    classicTarget: 55,
-    eightyIn8Pass: 52,
+    format: 'Math, sequences & combinatorics OA (no 80-in-8)',
+    classicTarget: 60,
+    eightyIn8Pass: null,
     eightyIn8Strong: null,
     quantSprintTarget: 28,
     focus: 'Steady arithmetic pace paired with combinatorics and probability.',
@@ -372,7 +375,7 @@ export const COMPANY_BENCHMARKS: readonly CompanyBenchmark[] = [
   {
     id: 'drw-hrt',
     company: 'DRW / HRT',
-    format: 'Quant screen & live problem solving',
+    format: 'Quant screen & live problem solving (no speed OA)',
     classicTarget: 60,
     eightyIn8Pass: null,
     eightyIn8Strong: null,
@@ -420,11 +423,32 @@ export function findTierForScore(
   return { tier, nextTier, pointsToNext };
 }
 
+export function isOfficialBenchmarkSession(session: SessionRecord): boolean {
+  const mode = session.config.mode;
+  if (mode === 'classic') {
+    return (
+      session.config.durationMs === 120_000 &&
+      isDefaultClassicBounds(session.config.classicBounds)
+    );
+  }
+  if (mode === 'quant_sprint') {
+    return session.config.durationMs === 120_000;
+  }
+  if (mode === 'quant_80_in_8') {
+    return (
+      session.config.durationMs === 480_000 &&
+      session.config.questionLimit === 80
+    );
+  }
+  return false;
+}
+
 export function normalizeSessionScore(session: SessionRecord): NormalizedSessionScore | null {
   const mode = session.config.mode;
   if (mode !== 'classic' && mode !== 'quant_sprint' && mode !== 'quant_80_in_8') {
     return null;
   }
+  const isOfficial = isOfficialBenchmarkSession(session);
 
   if (mode === 'quant_80_in_8') {
     return {
@@ -433,6 +457,7 @@ export function normalizeSessionScore(session: SessionRecord): NormalizedSession
       rawScore: session.netScore,
       isExtrapolated: false,
       isCustomBounds: false,
+      isOfficial,
     };
   }
 
@@ -445,6 +470,7 @@ export function normalizeSessionScore(session: SessionRecord): NormalizedSession
       rawScore: session.correctCount,
       isExtrapolated: false,
       isCustomBounds,
+      isOfficial,
     };
   }
 
@@ -454,6 +480,7 @@ export function normalizeSessionScore(session: SessionRecord): NormalizedSession
     rawScore: session.correctCount,
     isExtrapolated: true,
     isCustomBounds,
+    isOfficial,
   };
 }
 
@@ -476,6 +503,7 @@ export function evaluateSessionBenchmark(session: SessionRecord): SessionBenchma
     rawScore: norm.rawScore,
     isExtrapolated: norm.isExtrapolated,
     isCustomBounds: norm.isCustomBounds,
+    isOfficial: norm.isOfficial,
     tier,
     nextTier,
     pointsToNext,
@@ -525,6 +553,15 @@ export function buildSessionDiagnosis(
     };
   }
 
+  if (session.correctCount === 0) {
+    return {
+      summary:
+        'No solved questions recorded in this run. Try a shorter warm-up or Deliberate mode to build rhythm.',
+      weakestTag: null,
+      weakestLabel: null,
+    };
+  }
+
   const parPool =
     historicalAttempts && historicalAttempts.length >= 5 ? historicalAttempts : attempts;
   const excessByTag = new Map<PatternTag, { excessMs: number; count: number; totalMs: number }>();
@@ -567,13 +604,15 @@ export function buildSessionDiagnosis(
     parts.push(`Slowest category was ${weakestLabel} (${formatSpeed(Math.round(weakestAvgMs))} avg).`);
   }
 
-  const splitDenom = Math.max(1, session.medianThinkMs + session.medianTypeMs);
-  const thinkPct = Math.round((session.medianThinkMs / splitDenom) * 100);
-  const typePct = 100 - thinkPct;
-  if (thinkPct >= 75) {
-    parts.push('Most time went to solving rather than typing, so shortcut drills give the best return.');
-  } else if (typePct >= 35) {
-    parts.push('Typing and mid-entry edits took a noticeable share—slow down slightly to type cleanly in one pass.');
+  const splitDenom = session.medianThinkMs + session.medianTypeMs;
+  if (session.correctCount > 0 && splitDenom > 0) {
+    const thinkPct = Math.round((session.medianThinkMs / splitDenom) * 100);
+    const typePct = 100 - thinkPct;
+    if (thinkPct >= 75) {
+      parts.push('Most time went to solving rather than typing, so shortcut drills give the best return.');
+    } else if (typePct >= 35) {
+      parts.push('Typing and mid-entry edits took a noticeable share—slow down slightly to type cleanly in one pass.');
+    }
   }
 
   if (session.fatigueSplits.length >= 2) {
@@ -602,10 +641,12 @@ export function computeReadinessOverview(
 
   const categories: CategoryReadiness[] = categoryIds.map((cat) => {
     const bench = CATEGORY_BENCHMARKS[cat];
-    const matching = sessions
+    const allForCat = sessions
       .filter((s) => s.config.mode === cat)
       .sort((a, b) => b.startedAt - a.startedAt);
-    const normalized = matching
+    const official = allForCat.filter((s) => isOfficialBenchmarkSession(s));
+    const unqualifiedCount = allForCat.length - official.length;
+    const normalized = official
       .map((s) => normalizeSessionScore(s))
       .filter((n): n is NormalizedSessionScore => n !== null);
 
@@ -616,6 +657,7 @@ export function computeReadinessOverview(
         shortLabel: bench.shortLabel,
         unit: bench.unit,
         sessionCount: 0,
+        unqualifiedCount,
         bestScore: null,
         recentScore: null,
         bestTier: null,
@@ -638,6 +680,7 @@ export function computeReadinessOverview(
       shortLabel: bench.shortLabel,
       unit: bench.unit,
       sessionCount: normalized.length,
+      unqualifiedCount,
       bestScore,
       recentScore,
       bestTier: tier,

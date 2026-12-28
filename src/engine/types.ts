@@ -75,7 +75,10 @@ export type PatternTag =
   | 'quant:decimal_2dp'
   | 'quant:fraction_friendly'
   | 'quant:missing_op'
-  | 'quant:near_square';
+  | 'quant:near_square'
+  | 'quant:percent'
+  | 'quant:place_value'
+  | 'quant:square';
 
 export interface ClassicBounds {
   readonly addMinA: number;

@@ -48,6 +48,9 @@ export const PATTERN_LABELS: Record<PatternTag, string> = {
   'quant:fraction_friendly': 'Friendly fractions',
   'quant:missing_op': 'Missing operand',
   'quant:near_square': 'Near-square products',
+  'quant:percent': 'Percentages',
+  'quant:place_value': 'Place-value scaling',
+  'quant:square': 'Squares (n\u00b2)',
 };
 
 export function getPatternOp(tag: PatternTag): Operation {
@@ -99,6 +102,9 @@ export const CLASSIC_DRILL_PATTERNS: readonly PatternTag[] = [
 export const QUANT_DRILL_PATTERNS: readonly PatternTag[] = [
   'mul:2x2_general',
   'mul:2x2_near_sq',
+  'quant:percent',
+  'quant:place_value',
+  'quant:square',
   'quant:decimal_quarter',
   'quant:decimal_eighth',
   'quant:decimal_1dp',
