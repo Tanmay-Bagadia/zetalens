@@ -5,18 +5,37 @@ import {
   halvingDividePlugin,
   overshootDividePlugin,
 } from './anchorChunkDivide';
-import { decimalFractionPlugin, decimalScalePlugin } from './decimalFraction';
+import {
+  decimalFractionPlugin,
+  decimalScalePlugin,
+  flipNegateSubPlugin,
+  percentShortcutPlugin,
+  placeValuePlugin,
+} from './decimalFraction';
 import { diffOfSquaresPlugin } from './diffOfSquares';
-import { directRecallPlugin, inverseCheckPlugin } from './directFallback';
+import { directRecallPlugin } from './directFallback';
 import { distributiveSplitPlugin } from './distributiveSplit';
 import { halveDoublePlugin } from './halveDouble';
 import { buildMissingOpMethods } from './missingOpInvert';
 import { placeValueAddPlugin, runningSumAddPlugin } from './placeValueAdd';
 import { roundCompensatePlugin } from './roundCompensate';
 import { placeValueSubPlugin, shiftBaseSubtractPlugin } from './shiftBaseSubtract';
+import {
+  div5Plugin,
+  mul11Plugin,
+  mul15Plugin,
+  squareShortcutPlugin,
+} from './specialShortcuts';
 import type { MethodExplanation, MethodPlugin } from './types';
 
 export const ARITHMETIC_PLUGINS: readonly MethodPlugin[] = [
+  squareShortcutPlugin,
+  percentShortcutPlugin,
+  placeValuePlugin,
+  flipNegateSubPlugin,
+  mul11Plugin,
+  mul15Plugin,
+  div5Plugin,
   diffOfSquaresPlugin,
   halveDoublePlugin,
   roundCompensatePlugin,
@@ -31,8 +50,6 @@ export const ARITHMETIC_PLUGINS: readonly MethodPlugin[] = [
   overshootDividePlugin,
   decimalFractionPlugin,
   decimalScalePlugin,
-  inverseCheckPlugin,
-  directRecallPlugin,
 ];
 
 function dedupeAndSort(items: MethodExplanation[], limit: number): MethodExplanation[] {
@@ -56,6 +73,13 @@ export function getArithmeticMethods(q: Question, limit = 3): MethodExplanation[
     const built = plugin.build(q);
     if (built !== null) {
       results.push(built);
+    }
+  }
+  // Only fall back to direct fact recall when zero strategy plugins apply (e.g. 3 + 4, 6 × 7)
+  if (results.length === 0 && directRecallPlugin.applies(q)) {
+    const fallback = directRecallPlugin.build(q);
+    if (fallback !== null) {
+      results.push(fallback);
     }
   }
   return dedupeAndSort(results, limit);

@@ -35,7 +35,7 @@ export const distributiveSplitPlugin: MethodPlugin = {
       const p1 = mul(fR, tR);
       const p2 = mul(fR, oR);
       const total = add(p1, p2);
-      const cost = fixed <= 5 ? 2.2 : ones <= 3 || ones === 5 ? 2.5 : 3.0;
+      const cost = fixed <= 5 ? 2.15 : ones <= 5 ? 2.35 : 2.55;
       return {
         id: 'distributive-split',
         name: 'Left-to-right split',

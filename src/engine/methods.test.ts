@@ -7,7 +7,7 @@ import {
   pushCooldown,
 } from './generators';
 import { getMethodsForQuestion } from './methods/registry';
-import { eq, formatCanonical, fromDecimalString, fromInt, mul } from './rational';
+import { div, eq, formatCanonical, fromDecimalString, fromFraction, fromInt, mul, sub } from './rational';
 import { createSeededRng } from './rng';
 import { DEFAULT_CLASSIC_BOUNDS, type Question } from './types';
 
@@ -137,5 +137,102 @@ describe('mental math method plugins (fuzz verification)', () => {
     const methods = getMethodsForQuestion(q, null, 3);
     expect(methods.some((m) => m.name === 'Multiply by reciprocal')).toBe(false);
     assertMethodValid(q);
+  });
+
+  it('ranks strategies sharply and prunes filler/circular cards', () => {
+    const makeMul = (a: number, b: number): Question => {
+      const prod = mul(fromInt(a), fromInt(b));
+      return {
+        id: `q-${a}x${b}`,
+        canonicalKey: `mul|standard|${a}/1|${b}/1|${prod.n}/1`,
+        mode: 'classic',
+        op: 'mul',
+        kind: 'standard',
+        left: fromInt(a),
+        right: fromInt(b),
+        eqResult: prod,
+        answer: prod,
+        integerOnly: true,
+        display: `${a} \u00d7 ${b}`,
+        acceptedForms: [formatCanonical(prod)],
+        patternTags: ['mul:2x2_general'],
+        primaryTag: 'mul:2x2_general',
+      };
+    };
+
+    // 8 x 87 should prefer round-up/split over triple doubling
+    const m8x87 = getMethodsForQuestion(makeMul(8, 87), null, 3);
+    expect(m8x87[0]!.id).not.toBe('halve-double');
+    expect(['round-compensate', 'distributive-split']).toContain(m8x87[0]!.id);
+    assertMethodValid(makeMul(8, 87));
+
+    // 58 x 52 must NOT suggest worse factor pair 26 x 116
+    const m58x52 = getMethodsForQuestion(makeMul(58, 52), null, 3);
+    expect(m58x52.some((m) => m.steps.some((s) => s.expression.includes('26 \u00d7 116')))).toBe(false);
+    assertMethodValid(makeMul(58, 52));
+
+    // 846 / 9 must NOT show tautological Direct fact recall or Verify by multiplication
+    const qDiv: Question = {
+      id: 'q-846div9',
+      canonicalKey: 'div|standard|846/1|9/1|94/1',
+      mode: 'classic',
+      op: 'div',
+      kind: 'standard',
+      left: fromInt(846),
+      right: fromInt(9),
+      eqResult: div(fromInt(846), fromInt(9)),
+      answer: fromInt(94),
+      integerOnly: true,
+      display: '846 \u00f7 9',
+      acceptedForms: ['94'],
+      patternTags: ['div:by9'],
+      primaryTag: 'div:by9',
+    };
+    const mDiv = getMethodsForQuestion(qDiv, null, 3);
+    expect(mDiv.some((m) => m.id === 'direct-recall')).toBe(false);
+    expect(mDiv.some((m) => m.id === 'inverse-check')).toBe(false);
+    assertMethodValid(qDiv);
+
+    // 14.25 - 15 should recommend Flip and negate
+    const qNeg: Question = {
+      id: 'q-neg-sub',
+      canonicalKey: 'sub|decimal_op|57/4|15/1|-3/4',
+      mode: 'quant_sprint',
+      op: 'sub',
+      kind: 'decimal_op',
+      left: fromDecimalString('14.25'),
+      right: fromInt(15),
+      eqResult: sub(fromDecimalString('14.25'), fromInt(15)),
+      answer: fromDecimalString('-0.75'),
+      integerOnly: false,
+      display: '14.25 \u2212 15',
+      acceptedForms: ['-0.75', '-.75', '-3/4'],
+      patternTags: ['quant:decimal_quarter'],
+      primaryTag: 'quant:decimal_quarter',
+    };
+    const mNeg = getMethodsForQuestion(qNeg, null, 3);
+    expect(mNeg[0]!.id).toBe('flip-negate-sub');
+    assertMethodValid(qNeg);
+
+    // 4/3 - 1/2 should not render redundant "5/6 = 5/6"
+    const qFrac: Question = {
+      id: 'q-frac-red',
+      canonicalKey: 'sub|fraction_op|4/3|1/2|5/6',
+      mode: 'quant_sprint',
+      op: 'sub',
+      kind: 'fraction_op',
+      left: fromFraction(4, 3),
+      right: fromFraction(1, 2),
+      eqResult: fromFraction(5, 6),
+      answer: fromFraction(5, 6),
+      integerOnly: false,
+      display: '4/3 \u2212 1/2',
+      acceptedForms: ['5/6'],
+      patternTags: ['quant:fraction_friendly'],
+      primaryTag: 'quant:fraction_friendly',
+    };
+    const mFrac = getMethodsForQuestion(qFrac, null, 3);
+    expect(mFrac[0]!.steps.some((s) => s.expression.includes('5/6 = 5/6'))).toBe(false);
+    assertMethodValid(qFrac);
   });
 });

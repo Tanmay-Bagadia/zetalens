@@ -59,8 +59,8 @@ export const roundCompensatePlugin: MethodPlugin = {
       const total = isOvershoot ? sub(base, adj) : add(base, adj);
       const opSym = isOvershoot ? '\u2212' : '+';
       const cost =
-        best.fixed <= 12 && Math.abs(best.diff) <= 2 ? 1.9 :
-          best.fixed <= 12 && Math.abs(best.diff) <= 3 ? 2.4 : 3.6;
+        best.fixed <= 12 && Math.abs(best.diff) <= 2 ? 1.85 :
+          best.fixed <= 12 && Math.abs(best.diff) <= 3 ? 2.15 : 3.6;
 
       return {
         id: 'round-compensate',

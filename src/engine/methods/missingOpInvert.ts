@@ -163,6 +163,20 @@ export function buildMissingOpMethods(
   if (results.length === 0) {
     const dp = Math.max(decimalPlaces(inv.left) ?? 0, decimalPlaces(inv.right) ?? 0);
     const scale = fromInt(pow10(dp));
+    const opSym =
+      inv.op === 'add' ? '+' : inv.op === 'sub' ? '\u2212' : inv.op === 'mul' ? '\u00d7' : '\u00f7';
+    const evalVal =
+      inv.op === 'add'
+        ? add(inv.left, inv.right)
+        : inv.op === 'sub'
+          ? sub(inv.left, inv.right)
+          : inv.op === 'mul'
+            ? mul(inv.left, inv.right)
+            : div(mul(inv.left, scale), mul(inv.right, scale));
+    const expr =
+      inv.op === 'div'
+        ? `${formatDisplay(mul(inv.left, scale))} \u00f7 ${formatDisplay(mul(inv.right, scale))} = ${formatDisplay(q.answer)}`
+        : `${formatDisplay(inv.left)} ${opSym} ${formatDisplay(inv.right)} = ${formatDisplay(q.answer)}`;
     results.push({
       id: 'missing-op-invert',
       name: 'Direct inversion',
@@ -170,13 +184,7 @@ export function buildMissingOpMethods(
       cognitiveCost: 2.8,
       steps: [
         invertStep,
-        step(
-          'Evaluate',
-          `${formatDisplay(mul(inv.left, scale))} / ${formatDisplay(mul(inv.right, scale))} = ${formatDisplay(q.answer)}`,
-          inv.op === 'div' ? div(mul(inv.left, scale), mul(inv.right, scale)) : q.answer,
-          q.answer,
-          q.answer,
-        ),
+        step('Evaluate', expr, evalVal, q.answer, q.answer),
       ],
       finalAnswer: q.answer,
       patternKey: q.primaryTag,

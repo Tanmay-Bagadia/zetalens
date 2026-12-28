@@ -83,11 +83,12 @@ export const halveDoublePlugin: MethodPlugin = {
         cur = next;
       }
       steps.push(step('Done', `${powFactor} \u00d7 ${other} = ${formatDisplay(cur)}`, cur, q.answer, q.answer));
+      const cost = powFactor === 4 ? 2.0 : other >= 25 && other % 10 !== 0 ? 2.95 : 2.1;
       return {
         id: 'halve-double',
         name: `Double \u00d7${doubles}`,
         summary: `Replace \u00d7${powFactor} with ${doubles} fast doublings.`,
-        cognitiveCost: powFactor === 4 ? 2.0 : 2.3,
+        cognitiveCost: cost,
         steps,
         finalAnswer: q.answer,
         patternKey: q.primaryTag,
@@ -95,10 +96,13 @@ export const halveDoublePlugin: MethodPlugin = {
       };
     }
 
-    // General single halve-and-double
+    // General single halve-and-double: only when it actually simplifies one factor
     const halveA = a % 2 === 0 && (b % 2 !== 0 || a <= b);
     const halfVal = halveA ? a / 2 : b / 2;
     const dblVal = halveA ? b * 2 : a * 2;
+    const simpler =
+      halfVal <= 12 || halfVal % 10 === 0 || dblVal % 10 === 0 || dblVal % 5 === 0;
+    if (!simpler) return null;
     const halfR = fromInt(halfVal);
     const dblR = fromInt(dblVal);
     const prod = mul(halfR, dblR);
