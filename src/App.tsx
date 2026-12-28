@@ -62,6 +62,7 @@ export function App() {
     sessionCount: store.sessions.length,
     totalDurationMs,
     opMedians: store.opMedians,
+    globalMedian: store.globalMedian,
     replayQuestions,
     onComplete: store.persistSession,
   });
@@ -153,16 +154,6 @@ export function App() {
     setView('play');
   }, [config, controller, store.attempts]);
 
-  const handleLoadSampleData = useCallback(async () => {
-    const { createDevSeedData } = await import('./storage/devSeed');
-    const seeded = createDevSeedData();
-    await store.importData(seeded, 'merge');
-  }, [store]);
-
-  const handleClearSampleData = useCallback(async () => {
-    await store.clearSampleData();
-  }, [store]);
-
   const focusMode = view === 'play' && controller.state.status === 'RUNNING';
 
   // Alt+1/2/3 view switching never collides with typing
@@ -239,9 +230,6 @@ export function App() {
           onDrillPattern={handleDrillPattern}
           onStartAutoBandit={handleStartAutoBandit}
           onQuickPractice={handleQuickPractice}
-          hasSampleData={store.hasSampleData}
-          onLoadSampleData={handleLoadSampleData}
-          onClearSampleData={handleClearSampleData}
         />
       )}
 
@@ -252,9 +240,6 @@ export function App() {
           preferences={store.preferences}
           onDeleteSession={(id) => void store.removeSession(id)}
           onImport={store.importData}
-          hasSampleData={store.hasSampleData}
-          onLoadSampleData={handleLoadSampleData}
-          onClearSampleData={handleClearSampleData}
           onToggleStar={(k, m) => void store.toggleStarredMethod(k, m)}
           onDrillPattern={handleDrillPattern}
         />

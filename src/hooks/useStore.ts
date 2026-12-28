@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { computeOpMedians } from '../engine/analytics';
+import { computeGlobalMedian, computeOpMedians } from '../engine/analytics';
 import {
   DEFAULT_PREFERENCES,
   type AttemptRecord,
@@ -8,15 +8,12 @@ import {
 } from '../engine/types';
 import {
   deleteSessionById,
-  deleteSessionsByPrefix,
   loadAllData,
   mergeImportedData,
   replaceAllData,
   saveSessionWithAttempts,
   setPreference,
 } from '../storage/db';
-
-const SAMPLE_PREFIX = 'seed-s-';
 
 export function useStore() {
   const [ready, setReady] = useState(false);
@@ -46,6 +43,7 @@ export function useStore() {
   }, [reload]);
 
   const opMedians = useMemo(() => computeOpMedians(attempts), [attempts]);
+  const globalMedian = useMemo(() => computeGlobalMedian(attempts), [attempts]);
 
   const persistSession = useCallback(
     async (session: SessionRecord, sessionAttempts: readonly AttemptRecord[]) => {
@@ -64,17 +62,6 @@ export function useStore() {
     setSessions((prev) => prev.filter((s) => s.id !== sessionId));
     setAttempts((prev) => prev.filter((a) => a.sessionId !== sessionId));
     await deleteSessionById(sessionId);
-  }, []);
-
-  const hasSampleData = useMemo(
-    () => sessions.some((s) => s.id.startsWith(SAMPLE_PREFIX)),
-    [sessions],
-  );
-
-  const clearSampleData = useCallback(async () => {
-    setSessions((prev) => prev.filter((s) => !s.id.startsWith(SAMPLE_PREFIX)));
-    setAttempts((prev) => prev.filter((a) => !a.sessionId.startsWith(SAMPLE_PREFIX)));
-    await deleteSessionsByPrefix(SAMPLE_PREFIX);
   }, []);
 
   const updatePref = useCallback(
@@ -133,12 +120,11 @@ export function useStore() {
     attempts,
     preferences,
     opMedians,
+    globalMedian,
     error,
     setError,
     persistSession,
     removeSession,
-    hasSampleData,
-    clearSampleData,
     updatePref,
     toggleStarredMethod,
     importData,

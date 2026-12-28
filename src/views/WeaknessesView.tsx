@@ -37,9 +37,6 @@ interface WeaknessesViewProps {
   onDrillPattern: (tag: PatternTag) => void;
   onStartAutoBandit: () => void;
   onQuickPractice?: (mode: BenchmarkCategory) => void;
-  hasSampleData: boolean;
-  onLoadSampleData: () => Promise<void>;
-  onClearSampleData: () => Promise<void>;
 }
 
 function statusDisplay(status: CompanyStatus): { label: string; dot: string; textClass: string } {
@@ -63,9 +60,6 @@ export function WeaknessesView({
   onDrillPattern,
   onStartAutoBandit,
   onQuickPractice,
-  hasSampleData,
-  onLoadSampleData,
-  onClearSampleData,
 }: WeaknessesViewProps) {
   const [tab, setTab] = useState<AnalyticsTab>('overview');
   const [modeScope, setModeScope] = useState<'all' | GameMode>('all');
@@ -181,15 +175,6 @@ export function WeaknessesView({
         ))}
       </div>
 
-      {hasSampleData && (
-        <div className="sample-banner" role="status">
-          <span>Showing sample sessions to preview analytics.</span>
-          <button type="button" className="btn btn-sm" onClick={() => void onClearSampleData()}>
-            Clear sample data
-          </button>
-        </div>
-      )}
-
       {tab === 'overview' && (
         <>
           <section className="summary-strip readiness-strip" aria-label="Interview readiness">
@@ -247,14 +232,11 @@ export function WeaknessesView({
             <div className="empty-state" style={{ marginTop: '24px' }}>
               <p>Finish a session on Play to see your slowest patterns and personalized takeaways. You can browse interview score targets under Benchmarks right now.</p>
               <div className="toolbar-inline">
-                <button type="button" className="btn btn--ghost" onClick={() => void onLoadSampleData()}>
-                  Load sample data
-                </button>
                 <button type="button" className="btn btn--ghost" onClick={() => setTab('benchmarks')}>
                   View benchmarks
                 </button>
                 <button type="button" className="btn btn--primary" onClick={onStartAutoBandit}>
-                  Start a drill
+                  Start a session
                 </button>
               </div>
             </div>
@@ -341,7 +323,16 @@ export function WeaknessesView({
                             <td className="num muted">{row.windowCount}/{row.count}</td>
                           )}
                           <td className="num" title={`${row.medianMs}ms`}>{formatSpeed(row.medianMs)}</td>
-                          <td className="num muted" title={`${row.parMs}ms`}>{formatSpeed(row.parMs)}</td>
+                          <td
+                            className="num muted"
+                            title={
+                              row.parMs !== null
+                                ? `${row.parMs}ms personal P25 target`
+                                : 'Needs 5 clean solves to set personal target'
+                            }
+                          >
+                            {row.parMs !== null ? formatSpeed(row.parMs) : '\u2014'}
+                          </td>
                           <td className={`num ${row.secondsLostPer120s >= 2 ? 'bad-text' : row.secondsLostPer120s > 0.5 ? 'warn-text' : 'good-text'}`}>
                             {row.secondsLostPer120s > 0 ? `+${row.secondsLostPer120s.toFixed(1)}s` : '0.0s'}
                           </td>
@@ -544,14 +535,9 @@ export function WeaknessesView({
           {scopedAttempts.length === 0 ? (
             <div className="empty-state">
               <p>No attempts recorded for this filter yet. Finish a session to populate factor and operation heatmaps.</p>
-              <div className="toolbar-inline">
-                <button type="button" className="btn btn--ghost" onClick={() => void onLoadSampleData()}>
-                  Load sample data
-                </button>
-                <button type="button" className="btn btn--primary" onClick={onStartAutoBandit}>
-                  Start a drill
-                </button>
-              </div>
+              <button type="button" className="btn btn--primary" onClick={onStartAutoBandit}>
+                Start a session
+              </button>
             </div>
           ) : (
             <>

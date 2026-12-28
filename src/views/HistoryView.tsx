@@ -30,9 +30,6 @@ interface HistoryViewProps {
     },
     mode: 'merge' | 'replace',
   ) => Promise<void>;
-  hasSampleData: boolean;
-  onLoadSampleData: () => Promise<void>;
-  onClearSampleData: () => Promise<void>;
   onToggleStar: (patternKey: string, methodId: string) => void;
   onDrillPattern: (tag: PatternTag) => void;
 }
@@ -51,9 +48,6 @@ export function HistoryView({
   preferences,
   onDeleteSession,
   onImport,
-  hasSampleData,
-  onLoadSampleData,
-  onClearSampleData,
   onToggleStar,
   onDrillPattern,
 }: HistoryViewProps) {
@@ -166,15 +160,6 @@ export function HistoryView({
         </div>
       </div>
 
-      {hasSampleData && (
-        <div className="sample-banner" role="status">
-          <span>Showing sample sessions to preview analytics.</span>
-          <button type="button" className="btn btn-sm" onClick={() => void onClearSampleData()}>
-            Clear sample data
-          </button>
-        </div>
-      )}
-
       {notice && (
         <div className="notice-bar" role="status">
           {notice}
@@ -222,16 +207,7 @@ export function HistoryView({
 
       {filtered.length === 0 ? (
         <div className="empty-state">
-          <p>No saved sessions yet. Complete a run on Play, load sample data to preview trends, or import a JSON backup.</p>
-          {sessions.length === 0 && (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void onLoadSampleData()}
-            >
-              Load sample data
-            </button>
-          )}
+          <p>No saved sessions yet. Complete a run on Play or import a JSON backup.</p>
         </div>
       ) : (
         <>

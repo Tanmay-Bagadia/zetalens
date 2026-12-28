@@ -1,4 +1,5 @@
-import { computeFatigueSplits, DEFAULT_STALL_MS, STALL_MULTIPLIER, median } from './analytics';
+import { computeFatigueSplits, STALL_MULTIPLIER, median } from './analytics';
+import { MIN_SAMPLES_FOR_STATS } from './config';
 import { makeCooldownBuffer, pushCooldown, type CooldownBuffer } from './generators';
 import { answersEqual, isValidAnswerPrefix, serializeRational } from './rational';
 import type {
@@ -478,15 +479,23 @@ export function transitionSession(
   );
 }
 
-/** Stamps stall flags onto a session's attempts using historical per-op medians (4.5s fallback). */
+/** Stamps stall flags onto a session's attempts using personal empirical medians (no arbitrary ms cutoff). */
 export function finalizeSession(
   state: SessionState,
   historicalOpMedians: Partial<Record<Operation, number>>,
+  historicalGlobalMedian: number | null = null,
 ): { session: SessionRecord; attempts: AttemptRecord[] } {
+  const sessionSolvedVals = state.attempts
+    .filter((a) => a.correct && !a.timedOut)
+    .map((a) => a.totalMs);
+  const sessionMedian =
+    sessionSolvedVals.length >= MIN_SAMPLES_FOR_STATS
+      ? Math.round(median(sessionSolvedVals))
+      : null;
+
   const stamped: AttemptRecord[] = state.attempts.map((a) => {
-    const opMedian = historicalOpMedians[a.op];
-    const threshold = opMedian !== undefined ? opMedian * STALL_MULTIPLIER : DEFAULT_STALL_MS;
-    const stalled = a.totalMs > threshold;
+    const refMedian = historicalOpMedians[a.op] ?? historicalGlobalMedian ?? sessionMedian;
+    const stalled = refMedian !== null ? a.totalMs > refMedian * STALL_MULTIPLIER : false;
     return stalled === a.stalled ? a : { ...a, stalled };
   });
 

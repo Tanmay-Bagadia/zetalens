@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { buildMultiplicationHeatmap, computeFatigueSplits, computeRobustStats, fitShiftedLogNormal } from './analytics';
+import {
+  buildMultiplicationHeatmap,
+  computeFatigueSplits,
+  computePatternParMs,
+  computeRobustStats,
+  fitShiftedLogNormal,
+} from './analytics';
 import { BANDIT_WINDOW_SIZE, computeBanditArms, selectBanditArm } from './bandit';
 import { serializeRational, fromInt } from './rational';
 import { createSeededRng } from './rng';
@@ -59,12 +65,17 @@ describe('analytics and non-stationary bandit', () => {
 
   it('decays mastered patterns naturally via the 30-attempt sliding window', () => {
     const attempts: AttemptRecord[] = [];
+    // Establish empirical personal baseline with 5 clean solves (~1400ms)
+    for (let i = 0; i < 5; i += 1) {
+      attempts.push(makeAttempt(i, 'mul:x3', 1400, 500 + i, false));
+    }
     // Old 30 slow/error-prone mul:x8 attempts
     for (let i = 0; i < 30; i += 1) {
       attempts.push(makeAttempt(i, 'mul:x8', 4600, 1000 + i, true));
     }
     const before = computeBanditArms(attempts, ['mul:x8', 'mul:x3'], 2).find((a) => a.tag === 'mul:x8')!;
     expect(before.windowAttempts).toHaveLength(BANDIT_WINDOW_SIZE);
+    expect(before.parMs).toBe(1400);
     expect(before.meanReward).toBeGreaterThan(3);
 
     // Now add 30 fresh fast clean mul:x8 solves that push out the old ones
@@ -120,5 +131,34 @@ describe('analytics and non-stationary bandit', () => {
     expect(cell.count).toBe(1);
     expect(cell.solvedCount).toBe(0);
     expect(cell.medianMs).toBeNull();
+    expect(cell.parMs).toBeNull();
+    expect(cell.ratio).toBeNull();
+  });
+
+  it('uses hierarchical personal empirical par and returns null while calibrating (< 5 clean solves)', () => {
+    const few = [makeAttempt(0, 'mul:x8', 2200, 1000, false), makeAttempt(1, 'mul:x8', 2400, 2000, false)];
+    expect(computePatternParMs(few, 'mul:x8')).toBeNull();
+
+    // 5 clean solves establish personal P25 without any hardcoded ms baseline
+    const five = [1000, 1200, 1400, 1600, 1800].map((ms, i) =>
+      makeAttempt(i, 'mul:x8', ms, 1000 + i * 100, false),
+    );
+    expect(computePatternParMs(five, 'mul:x8')).toBe(1200);
+    // Sibling mul pattern falls back hierarchically to personal op P25
+    expect(computePatternParMs(five, 'mul:x7')).toBe(1200);
+    // Unseen op falls back hierarchically to global personal P25
+    expect(computePatternParMs(five, 'add:no_carry')).toBe(1200);
+
+    // Heatmap computes relative ratio against personal par
+    const slow = [
+      ...five,
+      makeAttempt(5, 'mul:x8', 2400, 2000, false),
+    ];
+    const hm = buildMultiplicationHeatmap(slow);
+    const cell = hm.cells.find((c) => c.rowLabel === '\u00d78' && c.colLabel === '2–9')!;
+    // P25 of [1000, 1200, 1400, 1600, 1800, 2400] = 1250ms
+    expect(cell.parMs).toBe(1250);
+    expect(cell.ratio).not.toBeNull();
+    expect(cell.ratio!).toBeGreaterThan(1);
   });
 });

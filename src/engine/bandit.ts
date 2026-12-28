@@ -1,13 +1,15 @@
-import {
-  computePatternParMs,
-  getBaselineParMs,
-  median,
-} from './analytics';
+import { computePatternParMs, median } from './analytics';
 import {
   DEFAULT_BANDIT_ARMS,
   PATTERN_LABELS,
   getPatternOp,
 } from './classifier';
+import {
+  BANDIT_WINDOW_SIZE,
+  MISTAKE_PENALTY_SEC,
+  STALL_PENALTY_SEC,
+  UCB_EXPLORATION_C,
+} from './config';
 import type { Rng } from './rng';
 import type {
   AttemptRecord,
@@ -16,19 +18,14 @@ import type {
   PatternTag,
 } from './types';
 
-/** Non-stationary sliding window size per pattern arm over the single source of truth (`attempts`). */
-export const BANDIT_WINDOW_SIZE = 30;
-const MISTAKE_PENALTY_SEC = 1.2;
-const STALL_PENALTY_SEC = 0.5;
-const UCB_EXPLORATION_C = 0.45;
-const TYPICAL_PROBLEMS_PER_120S = 55;
+export { BANDIT_WINDOW_SIZE };
 
 export interface ArmStats {
   readonly tag: PatternTag;
   readonly totalCount: number;
   readonly windowAttempts: readonly AttemptRecord[];
   readonly medianMs: number;
-  readonly parMs: number;
+  readonly parMs: number | null;
   readonly mistakeRate: number;
   readonly stallRate: number;
   readonly expectedFreqPer120s: number;
@@ -38,16 +35,9 @@ export interface ArmStats {
   readonly ucbScore: number;
 }
 
-function getPriorWeight(tag: PatternTag): number {
-  if (tag.startsWith('add:') || tag.startsWith('sub:')) return 1 / 12;
-  if (tag.startsWith('mul:x')) return 1 / 24;
-  if (tag.startsWith('div:by')) return 1 / 24;
-  return 1 / 22;
-}
-
 /**
  * Computes non-stationary per-pattern bandit arm statistics dynamically from `attempts`.
- * Zero duplicated storage: deleting or importing attempts immediately updates every arm.
+ * Zero fabricated priors or duplicated storage: deleting/importing attempts updates every arm.
  */
 export function computeBanditArms(
   attempts: readonly AttemptRecord[],
@@ -66,8 +56,6 @@ export function computeBanditArms(
     }
   }
 
-  // Determine empirical total attempts for frequency smoothing
-  const totalEmpirical = attempts.length;
   const effective120sGames =
     totalDurationMs !== undefined && totalDurationMs > 0
       ? Math.max(0.25, totalDurationMs / 120_000)
@@ -81,10 +69,9 @@ export function computeBanditArms(
     const windowAttempts = sorted.slice(0, BANDIT_WINDOW_SIZE);
     totalWindowPulls += windowAttempts.length;
 
-    const parMs =
-      allForTag.length > 0 ? computePatternParMs(attempts, tag) : getBaselineParMs(tag);
+    const parMs = allForTag.length > 0 ? computePatternParMs(attempts, tag) : null;
     const solved = windowAttempts.filter((a) => a.correct && !a.timedOut);
-    const medMs = solved.length > 0 ? Math.round(median(solved.map((a) => a.totalMs))) : parMs;
+    const medMs = solved.length > 0 ? Math.round(median(solved.map((a) => a.totalMs))) : 0;
     const mistakeCount = windowAttempts.filter(
       (a) => !a.correct || a.timedOut || a.wrongAttempts.length > 0,
     ).length;
@@ -92,36 +79,31 @@ export function computeBanditArms(
     const mistakeRate = windowAttempts.length > 0 ? mistakeCount / windowAttempts.length : 0;
     const stallRate = windowAttempts.length > 0 ? stallCount / windowAttempts.length : 0;
 
-    // Smoothed expected frequency per 120s game (normalized by actual duration when supplied)
-    const empFreqPer120s =
-      totalEmpirical >= 20
-        ? allForTag.length / effective120sGames
-        : getPriorWeight(tag) * TYPICAL_PROBLEMS_PER_120S;
+    // Strictly empirical frequency normalized per 120s game
     const expectedFreqPer120s =
-      totalEmpirical >= 20
-        ? Number((empFreqPer120s * 0.8 + getPriorWeight(tag) * TYPICAL_PROBLEMS_PER_120S * 0.2).toFixed(2))
-        : Number((getPriorWeight(tag) * TYPICAL_PROBLEMS_PER_120S).toFixed(2));
+      allForTag.length > 0 ? Number((allForTag.length / effective120sGames).toFixed(2)) : 0;
 
-    const excessSecPerQ = Math.max(0, (medMs - parMs) / 1000);
+    const excessSecPerQ =
+      parMs !== null && solved.length > 0 ? Math.max(0, (medMs - parMs) / 1000) : 0;
     const secondsLostPer120s = Number((expectedFreqPer120s * excessSecPerQ).toFixed(2));
 
-    // Per-attempt reward: seconds saved potential (excess latency + mistake/stall penalty)
+    // Per-attempt reward: excess seconds above personal par + mistake/stall penalty
     const rewards = windowAttempts.map((a) => {
-      const excess = Math.max(0, (a.totalMs - parMs) / 1000);
-      const errPen = !a.correct || a.timedOut || a.wrongAttempts.length > 0 ? MISTAKE_PENALTY_SEC : 0;
+      const excess = parMs !== null ? Math.max(0, (a.totalMs - parMs) / 1000) : 0;
+      const errPen =
+        !a.correct || a.timedOut || a.wrongAttempts.length > 0 ? MISTAKE_PENALTY_SEC : 0;
       const stallPen = a.stalled ? STALL_PENALTY_SEC : 0;
       return excess + errPen + stallPen;
     });
 
+    // Zero biased cold-start prior: textbook UCB1/Thompson exploration handles unpulled arms
     const meanReward =
-      rewards.length > 0
-        ? rewards.reduce((acc, r) => acc + r, 0) / rewards.length
-        : 0.45; // mild prior for under-sampled exploration
+      rewards.length > 0 ? rewards.reduce((acc, r) => acc + r, 0) / rewards.length : 0;
     const variance =
       rewards.length > 1
         ? rewards.reduce((acc, r) => acc + (r - meanReward) * (r - meanReward), 0) /
           (rewards.length - 1)
-        : 0.6;
+        : 1.0;
 
     return {
       tag,
@@ -170,7 +152,6 @@ export function selectBanditArm(
   for (const arm of stats) {
     let score: number;
     if (policy === 'ucb1') {
-      // Tiny tie-breaker noise only when scores are identical
       score = arm.ucbScore + rng.next() * 1e-6;
     } else {
       // Thompson Sampling over Normal posterior of expected seconds-saved reward
@@ -195,7 +176,12 @@ export function buildPatternSummaries(
 ): PatternSummary[] {
   const stats = computeBanditArms(attempts, arms, sessionCount, totalDurationMs);
   const rawWeights = stats.map((s) =>
-    Math.max(0.01, policy === 'ucb1' ? s.ucbScore : s.meanReward + Math.sqrt((s.variance + 0.15) / (s.windowAttempts.length + 1)) * 0.5),
+    Math.max(
+      0.01,
+      policy === 'ucb1'
+        ? s.ucbScore
+        : s.meanReward + Math.sqrt((s.variance + 0.15) / (s.windowAttempts.length + 1)) * 0.5,
+    ),
   );
   const weightSum = rawWeights.reduce((acc, w) => acc + w, 0);
 

@@ -1,4 +1,5 @@
 import { classifyQuestion, countBorrows, countCarries } from './classifier';
+import { COOLDOWN_SIZE, MAX_GEN_RETRIES } from './config';
 import {
   add,
   decimalPlaces,
@@ -25,8 +26,7 @@ import {
   type Rational,
 } from './types';
 
-export const COOLDOWN_SIZE = 8;
-export const MAX_GEN_RETRIES = 40;
+export { COOLDOWN_SIZE, MAX_GEN_RETRIES };
 
 const OP_SYMBOL: Record<Operation, string> = {
   add: '+',

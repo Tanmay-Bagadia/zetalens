@@ -21,15 +21,19 @@ export function QuestionTable({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const rows = useMemo(() => {
-    const pool = historicalAttempts.length > 0 ? historicalAttempts : attempts;
-    const parCache = new Map<string, number>();
+    const pool = historicalAttempts.length >= 5 ? historicalAttempts : attempts;
+    const parCache = new Map<string, number | null>();
     const enriched = attempts.map((a) => {
       let par = parCache.get(a.primaryTag);
       if (par === undefined) {
         par = computePatternParMs(pool, a.primaryTag);
         parCache.set(a.primaryTag, par);
       }
-      return { attempt: a, parMs: par, deltaMs: a.totalMs - par };
+      return {
+        attempt: a,
+        parMs: par,
+        deltaMs: par !== null ? a.totalMs - par : null,
+      };
     });
 
     enriched.sort((x, y) => {
@@ -38,7 +42,12 @@ export function QuestionTable({
       else if (sortKey === 'totalMs') diff = x.attempt.totalMs - y.attempt.totalMs;
       else if (sortKey === 'thinkMs') diff = x.attempt.thinkMs - y.attempt.thinkMs;
       else if (sortKey === 'typeMs') diff = x.attempt.typeMs - y.attempt.typeMs;
-      else diff = x.deltaMs - y.deltaMs;
+      else {
+        if (x.deltaMs === null && y.deltaMs === null) diff = 0;
+        else if (x.deltaMs === null) return 1;
+        else if (y.deltaMs === null) return -1;
+        else diff = x.deltaMs - y.deltaMs;
+      }
       return sortDir === 'asc' ? diff : -diff;
     });
     return enriched;
@@ -89,7 +98,7 @@ export function QuestionTable({
                 ? { label: 'Wrong', color: 'var(--bad)', textClass: 'bad-text' }
                 : a.stalled
                   ? { label: 'Stall', color: 'var(--warn)', textClass: 'warn-text' }
-                  : deltaMs <= 0
+                  : deltaMs !== null && deltaMs <= 0
                     ? { label: 'Fast', color: 'var(--good)', textClass: 'good-text' }
                     : { label: 'OK', color: 'var(--ink-muted)', textClass: 'muted' };
 
@@ -112,12 +121,18 @@ export function QuestionTable({
                 <td className="num" title={`${a.totalMs}ms`}>{formatSpeed(a.totalMs)}</td>
                 <td className="num muted" title={`${a.thinkMs}ms`}>{formatSpeed(a.thinkMs)}</td>
                 <td className="num muted" title={`${a.typeMs}ms`}>{formatSpeed(a.typeMs)}</td>
-                <td
-                  className={`num ${deltaMs <= 0 ? 'good-text' : deltaMs > 800 ? 'bad-text' : 'warn-text'}`}
-                  title={`${deltaMs > 0 ? `+${deltaMs}` : `${deltaMs}`}ms vs target`}
-                >
-                  {formatDeltaSpeed(deltaMs)}
-                </td>
+                {deltaMs !== null ? (
+                  <td
+                    className={`num ${deltaMs <= 0 ? 'good-text' : deltaMs > 800 ? 'bad-text' : 'warn-text'}`}
+                    title={`${deltaMs > 0 ? `+${deltaMs}` : `${deltaMs}`}ms vs personal target`}
+                  >
+                    {formatDeltaSpeed(deltaMs)}
+                  </td>
+                ) : (
+                  <td className="num muted" title="Calibrating — complete 5 clean solves">
+                    {'\u2014'}
+                  </td>
+                )}
                 <td className="mono bad-text" style={{ fontSize: '0.8125rem' }}>
                   {a.wrongAttempts.length > 0 ? a.wrongAttempts.join(', ') : <span className="muted">—</span>}
                 </td>

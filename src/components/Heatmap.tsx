@@ -1,5 +1,6 @@
 import type { OperationHeatmap } from '../engine/analytics';
 import { formatSpeed } from '../engine/benchmarks';
+import { HEATMAP_RATIO } from '../engine/config';
 import type { PatternTag } from '../engine/types';
 
 interface HeatmapProps {
@@ -7,13 +8,28 @@ interface HeatmapProps {
   onSelectPattern: (tag: PatternTag) => void;
 }
 
-function cellToneClass(count: number, medianMs: number | null, deltaMs: number, mistakeRate: number): string {
+function cellToneClass(
+  count: number,
+  medianMs: number | null,
+  ratio: number | null,
+  mistakeRate: number,
+): string {
   if (count === 0) return 'hm-empty';
   if (medianMs === null) return 'hm-bad-high';
-  if (mistakeRate >= 0.25 || deltaMs >= 1100) return 'hm-bad-high';
-  if (mistakeRate >= 0.12 || deltaMs >= 550) return 'hm-bad-mid';
-  if (deltaMs >= 180) return 'hm-warn';
-  if (deltaMs <= -100) return 'hm-good';
+  if (
+    mistakeRate >= HEATMAP_RATIO.mistakeHigh ||
+    (ratio !== null && ratio > HEATMAP_RATIO.badMidMax)
+  ) {
+    return 'hm-bad-high';
+  }
+  if (
+    mistakeRate >= HEATMAP_RATIO.mistakeMid ||
+    (ratio !== null && ratio > HEATMAP_RATIO.warnMax)
+  ) {
+    return 'hm-bad-mid';
+  }
+  if (ratio !== null && ratio > HEATMAP_RATIO.neutralMax) return 'hm-warn';
+  if (ratio !== null && ratio <= HEATMAP_RATIO.goodMax) return 'hm-good';
   return 'hm-neutral';
 }
 
@@ -37,18 +53,25 @@ export function Heatmap({ heatmap, onSelectPattern }: HeatmapProps) {
               <tr key={rowLabel}>
                 <td className="heatmap-row-label">{rowLabel}</td>
                 {rowCells.map((cell) => {
-                  const tone = cellToneClass(cell.count, cell.medianMs, cell.deltaMs, cell.mistakeRate);
+                  const tone = cellToneClass(
+                    cell.count,
+                    cell.medianMs,
+                    cell.ratio,
+                    cell.mistakeRate,
+                  );
                   const valueLabel =
                     cell.count === 0
                       ? '\u2014'
                       : cell.medianMs !== null
                         ? formatSpeed(cell.medianMs)
                         : 'Miss';
+                  const targetLabel =
+                    cell.parMs !== null ? `${cell.parMs}ms target` : 'target calibrating';
                   const title =
                     cell.count === 0
                       ? `Drill ${cell.rowLabel}`
                       : cell.medianMs !== null
-                        ? `${cell.rowLabel} (${cell.colLabel}): ${cell.medianMs}ms median, target ${cell.parMs}ms, ${cell.count} samples. Click to drill.`
+                        ? `${cell.rowLabel} (${cell.colLabel}): ${cell.medianMs}ms median, ${targetLabel}, ${cell.count} samples. Click to drill.`
                         : `${cell.rowLabel} (${cell.colLabel}): 0/${cell.count} solved cleanly. Click to drill.`;
                   return (
                     <td key={cell.key} className={`heatmap-cell ${tone}`}>
@@ -58,7 +81,11 @@ export function Heatmap({ heatmap, onSelectPattern }: HeatmapProps) {
                         onClick={() => onSelectPattern(cell.drillTag)}
                         title={title}
                       >
-                        <span className={cell.count > 0 && cell.medianMs === null ? 'bad-text' : undefined}>
+                        <span
+                          className={
+                            cell.count > 0 && cell.medianMs === null ? 'bad-text' : undefined
+                          }
+                        >
                           {valueLabel}
                         </span>
                         {cell.count > 0 && (

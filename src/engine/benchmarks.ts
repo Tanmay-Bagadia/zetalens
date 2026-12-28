@@ -530,8 +530,8 @@ export function buildSessionDiagnosis(
   const excessByTag = new Map<PatternTag, { excessMs: number; count: number; totalMs: number }>();
 
   for (const a of attempts) {
-    const par = computePatternParMs(parPool, a.primaryTag);
-    const excess = Math.max(0, a.totalMs - par);
+    const par = computePatternParMs(parPool, a.primaryTag) ?? (session.medianTotalMs > 0 ? session.medianTotalMs : null);
+    const excess = par !== null ? Math.max(0, a.totalMs - par) : 0;
     const prev = excessByTag.get(a.primaryTag) ?? { excessMs: 0, count: 0, totalMs: 0 };
     excessByTag.set(a.primaryTag, {
       excessMs: prev.excessMs + excess,
@@ -651,8 +651,12 @@ export function computeReadinessOverview(
   const takeaways: string[] = [];
   const top = topWeaknesses[0];
   if (top && top.secondsLostPer120s >= 0.4) {
+    const vsLabel =
+      top.parMs !== null
+        ? `${formatSpeed(top.medianMs)} vs ${formatSpeed(top.parMs)} target`
+        : `${formatSpeed(top.medianMs)} avg`;
     takeaways.push(
-      `Your biggest leak is ${top.label} — it costs ~${top.secondsLostPer120s.toFixed(1)}s per 2-minute game (${formatSpeed(top.medianMs)} vs ${formatSpeed(top.parMs)} target).`,
+      `Your biggest leak is ${top.label} \u2014 it costs ~${top.secondsLostPer120s.toFixed(1)}s per 2-minute game (${vsLabel}).`,
     );
   }
 

@@ -14,7 +14,7 @@ Local-first, offline-capable mental math trainer, keystroke telemetry analyzer, 
 
 ## Analytics & Interview Benchmarks
 
-Open **Analytics** (first-time visitors can click **Load sample data** to preview every chart and heatmap, then clear it in one click) to switch between three clean views:
+Open **Analytics** to switch between three clean views:
 
 - **Overview:** Readiness strip across `Classic (120s)`, `Quant Sprint (120s)`, and `80-in-8 (Net)`, plain-English key takeaways, a simplified Slowest Patterns table in seconds, and collapsible `Adaptive settings` (`UCB1` / `Thompson`, `Window`, and `Drill share`).
 - **Benchmarks:** Score tiers (`Building` to `Elite`) highlighting your personal best, plus an 8-firm interview reference matrix covering **Optiver**, **Jane Street**, **IMC Trading**, **Flow Traders**, **Citadel / Citadel Securities**, **SIG (Susquehanna)**, **Akuna Capital**, and **DRW / HRT**.
@@ -32,7 +32,8 @@ Open **Analytics** (first-time visitors can click **Load sample data** to previe
 
 ## Keystroke Telemetry & Mental Math Coach
 
-- **Exact Arithmetic:** `src/engine/` is 100% pure TypeScript backed by BigInt reduced rationals (`src/engine/rational.ts`) with zero IEEE-754 float evaluation.
+- **Exact Arithmetic:** `src/engine/` is 100% pure TypeScript backed by BigInt reduced rationals (`src/engine/rational.ts`) with zero IEEE-754 float evaluation. Tuning constants live in `src/engine/config.ts`.
+- **Empirical Personal Stats:** Zero preloaded data or hardcoded millisecond guesses—personal targets (`P25` of clean solves), stall detection (`1.8×` personal median), and heatmap shading (ratio to your personal target) calibrate strictly from your own sessions.
 - **Per-Question Telemetry:** Records `totalMs`, write-once `thinkMs` vs `typeMs` split, peak-before-shrink wrong attempts (e.g., typing `148`, backspacing, finishing `144`), stall flags, and timeouts on the unfinished problem at `t = 0`.
 - **Multi-Method Coach:** Click any row in a session report to open the slide-over Methods drawer with 2–3 operand-specific strategies ranked by cognitive cost (distributive split, round & compensate, difference of squares, halving & doubling, add-up/shift-base subtraction, anchor chunking, fraction/decimal shortcuts, and chained missing-operand inversion). Star your preferred method per pattern.
 - **Offline & Portable:** Bundled IBM Plex Sans & Mono fonts, Workbox service worker precaching, versioned JSON backup/import, and Markdown session report export.

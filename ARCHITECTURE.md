@@ -15,6 +15,7 @@ ZetaLens is a local-first, offline-capable mental math trainer and performance a
 ```text
 src/
 ├── engine/              # 100% pure TypeScript — zero React, DOM, idb, or wall-clock imports
+│   ├── config.ts        # Centralized statistical, bandit, cooldown, and heatmap ratio constants
 │   ├── types.ts         # Core discriminated unions, telemetry, serialized DTOs
 │   ├── rng.ts           # Seedable PRNG (mulberry32) + crypto-seeded default + Gamma/Normal helpers
 │   ├── rational.ts      # Exact BigInt reduced rational arithmetic & canonical input matcher
@@ -38,10 +39,9 @@ src/
 │       ├── decimalFraction.ts
 │       ├── missingOpInvert.ts
 │       └── directFallback.ts
-├── storage/             # IndexedDB schema, backup/export, dev-only seeding
+├── storage/             # IndexedDB schema and backup/export
 │   ├── db.ts
-│   ├── exportImport.ts
-│   └── devSeed.ts       # Gated strictly behind import.meta.env.DEV
+│   └── exportImport.ts
 ├── hooks/               # Thin React bridges (performance.now(), keyboard, RAF timer, theme)
 │   ├── useSessionController.ts
 │   ├── useTheme.ts
@@ -105,7 +105,7 @@ Pure reducer `transition(state, event) -> { state, effects }`. Monotonic timesta
   - Tracks every `Backspace`, `Delete`, and input clear.
   - Whenever input shrinks from `prev` to a shorter value, if `prev` is non-empty and not a valid prefix of any accepted answer form, `prev` is appended to `wrongAttempts` (deduplicating back-to-back shrinking so backspacing `148 → 14 → 1` logs `["148"]` once, while typing `148 → 14 → 149 → 14 → 144` logs `["148", "149"]`).
 - **Stalls & timeouts:**
-  - `stalled = totalMs > 1.8 * userMedianForOp` (fallback threshold `4500 ms` when `< 5` historical solves exist for that op).
+  - `stalled = totalMs > 1.8 * refMedian` where `refMedian` falls back hierarchically across personal op median → personal global median → current session median (`null` when `< 5` solves exist; zero hardcoded ms fallback).
   - When `TICK` reaches `remainingMs <= 0`, the active unfinished question is recorded with `timedOut: true`.
 - **Aborted runs:** `ABORT` (`Esc` / quit early) sets `aborted: true`; aborted sessions are never persisted to long-term analytics or bandit updates.
 
@@ -122,8 +122,8 @@ Every question receives `patternTags: PatternTag[]` plus a single canonical `pri
 ## Analytics (`src/engine/analytics.ts`)
 
 - **Robust Latency:** median, Q1, Q3, IQR, trimmed mean, and shifted log-normal fit `(shift τ, μ, σ)` via method-of-moments with safe fallback when `n < 8`.
-- **Personal Par:** `max(floorMs, P25)` of the user's last 50 clean (no mistake, no timeout) solves per pattern/op, falling back to a calibrated baseline table when `< 5` samples exist.
-- **Seconds Lost per 120s Game:** `expectedFreqPer120s × max(0, medianMs − parMs) / 1000`, using empirical frequency across recent sessions (smoothed with mode priors when sparse).
+- **Personal Par:** `max(250 ms, P25)` of the user's last 50 clean solves falling back hierarchically across exact pattern → operation → global clean solves (`null` / calibrating when `< 5` clean solves exist; zero hardcoded ms guesses).
+- **Seconds Lost per 120s Game:** `expectedFreqPer120s × max(0, medianMs − parMs) / 1000`, using strictly empirical frequency normalized by total play duration.
 - **30s Fatigue Splits:** bins questions by session elapsed time (`0–30s`, `30–60s`, ...) reporting solves/min, median `totalMs`, median `thinkMs`, error rate, and stall count.
 - **Heatmaps:** `×2..×12` × operand buckets (`2–9`, `10–19`, `20–49`, `50–79`, `80–100`), `÷2..÷12` × quotient buckets, subtraction borrow depth × cross-100, addition carry depth × magnitude, and Quant category matrix.
 

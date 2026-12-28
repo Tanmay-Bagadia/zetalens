@@ -201,4 +201,18 @@ describe('sessionFsm telemetry and safety guards', () => {
     const { session } = finalizeSession(s, {});
     expect(session.fatigueSplits).toHaveLength(1);
   });
+
+  it('never flags stalls against a hardcoded 4500ms threshold when < 5 solves exist', () => {
+    const ctx = makeCtx([makeFixedQuestion('q1', 12, 12)]);
+    let s = createSessionState('s-nostall', classicConfig);
+    s = transitionSession(s, { type: 'START', nowMs: 0, wallNowMs: 0 }, ctx).state;
+    s = transitionSession(s, { type: 'KEYSTROKE', value: '144', inputKind: 'insert', nowMs: 6000, wallNowMs: 6000 }, ctx).state;
+    const { attempts } = finalizeSession(s, {}, null);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]!.stalled).toBe(false);
+
+    // With an empirical personal median (e.g. 2000ms), 6000ms > 1.8 * 2000ms -> stalled
+    const { attempts: withMed } = finalizeSession(s, { mul: 2000 }, 2000);
+    expect(withMed[0]!.stalled).toBe(true);
+  });
 });

@@ -1,4 +1,13 @@
 import { PATTERN_LABELS, getPatternOp } from './classifier';
+import {
+  FATIGUE_BUCKET_SEC,
+  FATIGUE_SLIVER_MS,
+  MIN_PAR_FLOOR_MS,
+  MIN_SAMPLES_FOR_STATS,
+  PAR_LOOKBACK,
+  PAR_PERCENTILE,
+  STALL_MEDIAN_MULTIPLIER,
+} from './config';
 import { deserializeRational, toSafeInt } from './rational';
 import type {
   AttemptRecord,
@@ -7,10 +16,9 @@ import type {
   PatternTag,
 } from './types';
 
-export const STALL_MULTIPLIER = 1.8;
-export const DEFAULT_STALL_MS = 4500;
-export const MIN_SAMPLES_FOR_USER_MEDIAN = 5;
-export const PAR_LOOKBACK = 50;
+export const STALL_MULTIPLIER = STALL_MEDIAN_MULTIPLIER;
+export const MIN_SAMPLES_FOR_USER_MEDIAN = MIN_SAMPLES_FOR_STATS;
+export { PAR_LOOKBACK, STALL_MEDIAN_MULTIPLIER };
 
 export interface RobustStats {
   readonly count: number;
@@ -92,31 +100,12 @@ export function fitShiftedLogNormal(values: readonly number[]): ShiftedLogNormal
   };
 }
 
-/** Calibrated baseline pars (ms) used strictly until a user has >= 5 clean solves for a pattern/op. */
-const BASELINE_OP_PAR_MS: Record<Operation, number> = {
-  add: 1200,
-  sub: 1450,
-  mul: 1550,
-  div: 1750,
-};
-
-const BASELINE_PATTERN_PAR_MS: Partial<Record<PatternTag, number>> = {
-  'mul:x2': 900,
-  'mul:x10': 850,
-  'mul:x11': 1150,
-  'mul:2x2_general': 3200,
-  'mul:2x2_near_sq': 2400,
-  'quant:decimal_quarter': 2200,
-  'quant:decimal_eighth': 2700,
-  'quant:decimal_1dp': 2300,
-  'quant:decimal_2dp': 2900,
-  'quant:fraction_friendly': 2600,
-  'quant:missing_op': 2900,
-  'quant:near_square': 2400,
-};
-
-export function getBaselineParMs(tag: PatternTag): number {
-  return BASELINE_PATTERN_PAR_MS[tag] ?? BASELINE_OP_PAR_MS[getPatternOp(tag)];
+export function computeGlobalMedian(attempts: readonly AttemptRecord[]): number | null {
+  const solved = attempts
+    .filter((a) => a.correct && !a.timedOut)
+    .map((a) => a.totalMs);
+  if (solved.length < MIN_SAMPLES_FOR_STATS) return null;
+  return Math.round(median(solved));
 }
 
 export function computeOpMedians(
@@ -130,34 +119,54 @@ export function computeOpMedians(
   }
   const result: Partial<Record<Operation, number>> = {};
   for (const op of ['add', 'sub', 'mul', 'div'] as const) {
-    if (byOp[op].length >= MIN_SAMPLES_FOR_USER_MEDIAN) {
+    if (byOp[op].length >= MIN_SAMPLES_FOR_STATS) {
       result[op] = Math.round(median(byOp[op]));
     }
   }
   return result;
 }
 
+/**
+ * Hierarchical personal empirical target (P25 of clean solves, zero hardcoded ms guesses):
+ * 1. Clean solves for this exact pattern (newest PAR_LOOKBACK)
+ * 2. Clean solves for this operation (newest PAR_LOOKBACK)
+ * 3. All clean solves overall (newest PAR_LOOKBACK)
+ * 4. null (calibrating until MIN_SAMPLES_FOR_STATS clean solves exist)
+ */
 export function computePatternParMs(
   attempts: readonly AttemptRecord[],
   tag: PatternTag,
-): number {
-  const clean = attempts
-    .filter((a) => a.primaryTag === tag && a.correct && !a.timedOut && a.wrongAttempts.length === 0)
-    .sort((a, b) => b.timestamp - a.timestamp)
-    .slice(0, PAR_LOOKBACK)
-    .map((a) => a.totalMs);
+): number | null {
+  const cleanAll = attempts
+    .filter((a) => a.correct && !a.timedOut && a.wrongAttempts.length === 0)
+    .sort((a, b) => b.timestamp - a.timestamp);
 
-  if (clean.length < MIN_SAMPLES_FOR_USER_MEDIAN) {
-    return getBaselineParMs(tag);
+  const byTag = cleanAll.filter((a) => a.primaryTag === tag).slice(0, PAR_LOOKBACK);
+  if (byTag.length >= MIN_SAMPLES_FOR_STATS) {
+    const sorted = byTag.map((a) => a.totalMs).sort((a, b) => a - b);
+    return Math.max(MIN_PAR_FLOOR_MS, Math.round(percentile(sorted, PAR_PERCENTILE)));
   }
-  const sorted = clean.sort((a, b) => a - b);
-  return Math.max(450, Math.round(percentile(sorted, 0.25)));
+
+  const op = getPatternOp(tag);
+  const byOp = cleanAll.filter((a) => a.op === op).slice(0, PAR_LOOKBACK);
+  if (byOp.length >= MIN_SAMPLES_FOR_STATS) {
+    const sorted = byOp.map((a) => a.totalMs).sort((a, b) => a - b);
+    return Math.max(MIN_PAR_FLOOR_MS, Math.round(percentile(sorted, PAR_PERCENTILE)));
+  }
+
+  const global = cleanAll.slice(0, PAR_LOOKBACK);
+  if (global.length >= MIN_SAMPLES_FOR_STATS) {
+    const sorted = global.map((a) => a.totalMs).sort((a, b) => a - b);
+    return Math.max(MIN_PAR_FLOOR_MS, Math.round(percentile(sorted, PAR_PERCENTILE)));
+  }
+
+  return null;
 }
 
 export function computeFatigueSplits(
   attempts: readonly AttemptRecord[],
   totalDurationMs: number,
-  bucketSec = 30,
+  bucketSec = FATIGUE_BUCKET_SEC,
 ): FatigueBucket[] {
   const bucketMs = bucketSec * 1000;
   const maxElapsed = attempts.reduce((m, a) => Math.max(m, a.elapsedInSessionMs), 0);
@@ -166,7 +175,7 @@ export function computeFatigueSplits(
   const remMs = spanMs % bucketMs;
   const numBuckets = Math.max(
     1,
-    Math.min(20, fullBuckets + (remMs >= 5000 ? 1 : 0)),
+    Math.min(20, fullBuckets + (remMs >= FATIGUE_SLIVER_MS ? 1 : 0)),
   );
 
   const buckets: FatigueBucket[] = [];
@@ -204,9 +213,10 @@ export interface HeatmapCell {
   readonly count: number;
   readonly solvedCount: number;
   readonly medianMs: number | null;
-  readonly parMs: number;
+  readonly parMs: number | null;
   readonly mistakeRate: number;
-  readonly deltaMs: number;
+  readonly deltaMs: number | null;
+  readonly ratio: number | null;
   readonly drillTag: PatternTag;
 }
 
@@ -220,7 +230,7 @@ function makeCell(
   rowLabel: string,
   colLabel: string,
   items: readonly AttemptRecord[],
-  parMs: number,
+  parMs: number | null,
   drillTag: PatternTag,
 ): HeatmapCell {
   const solved = items.filter((a) => a.correct && !a.timedOut);
@@ -235,7 +245,8 @@ function makeCell(
     medianMs: med,
     parMs,
     mistakeRate: items.length > 0 ? mistakes.length / items.length : 0,
-    deltaMs: med !== null ? med - parMs : 0,
+    deltaMs: med !== null && parMs !== null ? med - parMs : null,
+    ratio: med !== null && parMs !== null && parMs > 0 ? Number((med / parMs).toFixed(3)) : null,
     drillTag,
   };
 }

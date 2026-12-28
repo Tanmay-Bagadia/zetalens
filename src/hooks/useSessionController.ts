@@ -35,6 +35,7 @@ interface ControllerArgs {
   sessionCount: number;
   totalDurationMs: number;
   opMedians: Partial<Record<Operation, number>>;
+  globalMedian: number | null;
   replayQuestions: readonly Question[];
   onComplete: (session: SessionRecord, attempts: readonly AttemptRecord[]) => Promise<void>;
 }
@@ -76,6 +77,7 @@ export function useSessionController({
   sessionCount,
   totalDurationMs,
   opMedians,
+  globalMedian,
   replayQuestions,
   onComplete,
 }: ControllerArgs) {
@@ -96,6 +98,8 @@ export function useSessionController({
   attemptsRef.current = allAttempts;
   const opMediansRef = useRef(opMedians);
   opMediansRef.current = opMedians;
+  const globalMedianRef = useRef(globalMedian);
+  globalMedianRef.current = globalMedian;
   const replayRef = useRef(replayQuestions);
   replayRef.current = replayQuestions;
   const sessionCountRef = useRef(sessionCount);
@@ -156,7 +160,7 @@ export function useSessionController({
         setLastReport(null);
         return;
       }
-      const finalized = finalizeSession(nextState, opMediansRef.current);
+      const finalized = finalizeSession(nextState, opMediansRef.current, globalMedianRef.current);
       setLastReport(finalized);
       void onCompleteRef.current(finalized.session, finalized.attempts);
     },

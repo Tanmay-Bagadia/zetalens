@@ -1037,21 +1037,6 @@ a:focus-visible {
   margin-bottom: 16px;
 }
 
-.sample-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 14px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: 6px;
-  background: var(--surface-subtle);
-  font-size: 0.8125rem;
-  color: var(--ink);
-  margin-bottom: 18px;
-}
-
 @media (max-width: 768px) {
   .topbar {
     padding: 0 14px;

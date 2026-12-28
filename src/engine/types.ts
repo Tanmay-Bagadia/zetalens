@@ -220,7 +220,7 @@ export interface PatternSummary {
   readonly count: number;
   readonly windowCount: number;
   readonly medianMs: number;
-  readonly parMs: number;
+  readonly parMs: number | null;
   readonly mistakeRate: number;
   readonly stallRate: number;
   readonly expectedFreqPer120s: number;
