@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { getSessionElapsedMs } from '../engine/analytics';
 import {
   CATEGORY_BENCHMARKS,
   evaluateSessionBenchmark,
@@ -35,10 +36,7 @@ interface HistoryViewProps {
 }
 
 function sessionPaceQpm(s: SessionRecord): number {
-  const durSec = Math.max(
-    1,
-    (s.config.durationMs ?? Math.max(30_000, s.endedAt - s.startedAt)) / 1000,
-  );
+  const durSec = Math.max(1, getSessionElapsedMs(s) / 1000);
   return Number(((s.correctCount / durSec) * 60).toFixed(1));
 }
 
@@ -54,6 +52,7 @@ export function HistoryView({
   const [modeFilter, setModeFilter] = useState<'all' | GameMode>('all');
   const [series, setSeries] = useState<'primary' | 'speed'>('primary');
   const [viewingId, setViewingId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -76,11 +75,24 @@ export function HistoryView({
 
   const sparkPoints: SparkPoint[] = useMemo(() => {
     const chrono = [...filtered].reverse();
-    return chrono.map((s) => {
-      const label = new Date(s.startedAt).toLocaleDateString(undefined, {
+    const dayCounts = new Map<string, number>();
+    for (const s of chrono) {
+      const dayKey = new Date(s.startedAt).toLocaleDateString(undefined, {
         month: 'short',
         day: 'numeric',
       });
+      dayCounts.set(dayKey, (dayCounts.get(dayKey) ?? 0) + 1);
+    }
+    return chrono.map((s) => {
+      const d = new Date(s.startedAt);
+      const dayKey = d.toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+      });
+      const label =
+        (dayCounts.get(dayKey) ?? 0) > 1
+          ? `${dayKey} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })}`
+          : dayKey;
       const pace = sessionPaceQpm(s);
       const speedSec = Number((s.medianTotalMs / 1000).toFixed(2));
       const val =
@@ -214,11 +226,17 @@ export function HistoryView({
           <div className="chart-box" style={{ marginBottom: '28px' }}>
             <Sparkline
               points={sparkPoints}
-              unit={series === 'speed' ? 's' : isMixedMode ? '' : ''}
+              unit={series === 'speed' ? 's' : ''}
               decimals={series === 'speed' ? 1 : 0}
               height={164}
               colorVar={series === 'primary' ? 'var(--good-text)' : 'var(--ink)'}
+              connectLine={!isMixedMode}
               referenceLine={referenceLine}
+              hintText={
+                isMixedMode
+                  ? 'Select a single mode above for a trendline. Hover a dot for details.'
+                  : 'Hover a point for exact values.'
+              }
             />
           </div>
 
@@ -239,12 +257,16 @@ export function HistoryView({
               <tbody>
                 {filtered.map((s) => {
                   const is80 = s.config.mode === 'quant_80_in_8';
+                  const elapsedSec = Math.round(getSessionElapsedMs(s) / 1000);
                   const durLabel =
                     s.config.durationMs === null
-                      ? 'Untimed'
-                      : `${Math.round(s.config.durationMs / 1000)}s`;
-                  const denom = Math.max(1, s.medianThinkMs + s.medianTypeMs);
-                  const thinkPct = Math.round((s.medianThinkMs / denom) * 100);
+                      ? `${elapsedSec}s (untimed)`
+                      : `${elapsedSec}s`;
+                  const splitSum = s.medianThinkMs + s.medianTypeMs;
+                  const thinkPct =
+                    s.correctCount > 0 && splitSum > 0
+                      ? Math.round((s.medianThinkMs / splitSum) * 100)
+                      : null;
                   const benchEval = evaluateSessionBenchmark(s);
                   const tierTone = benchEval
                     ? benchEval.tier.tone === 'good'
@@ -253,6 +275,7 @@ export function HistoryView({
                         ? 'warn-text'
                         : 'bad-text'
                     : '';
+                  const isConfirmingDel = pendingDeleteId === s.id;
                   return (
                     <tr key={s.id}>
                       <td className="mono muted" style={{ fontSize: '0.8125rem' }}>
@@ -272,52 +295,87 @@ export function HistoryView({
                             : s.correctCount}
                         </span>
                         {benchEval && (
-                          <span className={`history-tier ${tierTone}`}>
-                            {benchEval.tier.label}
-                          </span>
+                          benchEval.isOfficial ? (
+                            <span className={`history-tier ${tierTone}`}>
+                              {benchEval.tier.label}
+                            </span>
+                          ) : (
+                            <span className="history-tier muted">
+                              {benchEval.isCustomBounds
+                                ? 'custom bounds'
+                                : benchEval.isExtrapolated && s.config.durationMs !== null
+                                  ? `${Math.round(s.config.durationMs / 1000)}s \u2192 ${benchEval.score} proj.`
+                                  : 'non-standard'}
+                            </span>
+                          )
                         )}
                       </td>
                       <td className="num" title={`${s.medianTotalMs}ms`}>
                         {formatSpeed(s.medianTotalMs)}
                       </td>
-                      <td className="num muted">{thinkPct}%</td>
+                      <td className="num muted">{thinkPct !== null ? `${thinkPct}%` : '\u2014'}</td>
                       <td className={`num ${s.stallCount > 0 ? 'warn-text' : 'muted'}`}>
                         {s.stallCount}
                       </td>
                       <td>
-                        <div className="toolbar-inline" style={{ justifyContent: 'flex-end', gap: '6px' }}>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => setViewingId(s.id)}
-                          >
-                            View
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn--ghost"
-                            onClick={() => {
-                              const sAttempts = attempts
-                                .filter((a) => a.sessionId === s.id)
-                                .sort((a, b) => a.index - b.index);
-                              triggerFileDownload(
-                                `zetalens-${s.config.mode}-${new Date(s.startedAt).toISOString().slice(0, 10)}.md`,
-                                buildSessionMarkdown(s, sAttempts),
-                                'text/markdown;charset=utf-8',
-                              );
-                            }}
-                          >
-                            MD
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            aria-label="Delete session"
-                            title="Delete session"
-                            onClick={() => onDeleteSession(s.id)}
-                          >
-                            <TrashIcon />
-                          </button>
+                        <div className="toolbar-inline" style={{ justifyContent: 'flex-end', gap: '8px' }}>
+                          {isConfirmingDel ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn--danger"
+                                onClick={() => {
+                                  setPendingDeleteId(null);
+                                  onDeleteSession(s.id);
+                                }}
+                              >
+                                Delete?
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn--ghost"
+                                onClick={() => setPendingDeleteId(null)}
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => setViewingId(s.id)}
+                              >
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn--ghost"
+                                onClick={() => {
+                                  const sAttempts = attempts
+                                    .filter((a) => a.sessionId === s.id)
+                                    .sort((a, b) => a.index - b.index);
+                                  triggerFileDownload(
+                                    `zetalens-${s.config.mode}-${new Date(s.startedAt).toISOString().slice(0, 10)}.md`,
+                                    buildSessionMarkdown(s, sAttempts),
+                                    'text/markdown;charset=utf-8',
+                                  );
+                                }}
+                              >
+                                MD
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                style={{ marginLeft: '4px' }}
+                                aria-label="Delete session"
+                                title="Delete session"
+                                onClick={() => setPendingDeleteId(s.id)}
+                              >
+                                <TrashIcon />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>

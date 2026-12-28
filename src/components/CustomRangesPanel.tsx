@@ -16,8 +16,22 @@ export function CustomRangesPanel({ bounds, onChange }: CustomRangesPanelProps) 
   const updateNum = (field: keyof ClassicBounds, value: string) => {
     const parsed = Number.parseInt(value, 10);
     if (!Number.isFinite(parsed)) return;
-    onChange({ ...bounds, [field]: Math.max(0, Math.min(999, parsed)) });
+    onChange({ ...bounds, [field]: Math.max(1, Math.min(999, parsed)) });
   };
+
+  const normalizePair = (minKey: keyof ClassicBounds, maxKey: keyof ClassicBounds) => {
+    const minVal = bounds[minKey] as number;
+    const maxVal = bounds[maxKey] as number;
+    if (minVal > maxVal) {
+      onChange({ ...bounds, [minKey]: maxVal, [maxKey]: minVal });
+    }
+  };
+
+  const hasReversed =
+    bounds.addMinA > bounds.addMaxA ||
+    bounds.addMinB > bounds.addMaxB ||
+    bounds.mulMinA > bounds.mulMaxA ||
+    bounds.mulMinB > bounds.mulMaxB;
 
   const toggleOp = (op: Operation) => {
     const has = bounds.ops.includes(op);
@@ -33,18 +47,24 @@ export function CustomRangesPanel({ bounds, onChange }: CustomRangesPanelProps) 
         <div className="range-inputs">
           <input
             type="number"
+            min={1}
+            max={999}
             className="num-input"
             aria-label="Addition A minimum"
             value={bounds.addMinA}
             onChange={(e) => updateNum('addMinA', e.target.value)}
+            onBlur={() => normalizePair('addMinA', 'addMaxA')}
           />
           <span className="muted">to</span>
           <input
             type="number"
+            min={1}
+            max={999}
             className="num-input"
             aria-label="Addition A maximum"
             value={bounds.addMaxA}
             onChange={(e) => updateNum('addMaxA', e.target.value)}
+            onBlur={() => normalizePair('addMinA', 'addMaxA')}
           />
         </div>
       </div>
@@ -54,18 +74,24 @@ export function CustomRangesPanel({ bounds, onChange }: CustomRangesPanelProps) 
         <div className="range-inputs">
           <input
             type="number"
+            min={1}
+            max={999}
             className="num-input"
             aria-label="Addition B minimum"
             value={bounds.addMinB}
             onChange={(e) => updateNum('addMinB', e.target.value)}
+            onBlur={() => normalizePair('addMinB', 'addMaxB')}
           />
           <span className="muted">to</span>
           <input
             type="number"
+            min={1}
+            max={999}
             className="num-input"
             aria-label="Addition B maximum"
             value={bounds.addMaxB}
             onChange={(e) => updateNum('addMaxB', e.target.value)}
+            onBlur={() => normalizePair('addMinB', 'addMaxB')}
           />
         </div>
       </div>
@@ -75,18 +101,24 @@ export function CustomRangesPanel({ bounds, onChange }: CustomRangesPanelProps) 
         <div className="range-inputs">
           <input
             type="number"
+            min={1}
+            max={999}
             className="num-input"
             aria-label="Multiplication A minimum"
             value={bounds.mulMinA}
             onChange={(e) => updateNum('mulMinA', e.target.value)}
+            onBlur={() => normalizePair('mulMinA', 'mulMaxA')}
           />
           <span className="muted">to</span>
           <input
             type="number"
+            min={1}
+            max={999}
             className="num-input"
             aria-label="Multiplication A maximum"
             value={bounds.mulMaxA}
             onChange={(e) => updateNum('mulMaxA', e.target.value)}
+            onBlur={() => normalizePair('mulMinA', 'mulMaxA')}
           />
         </div>
       </div>
@@ -96,21 +128,33 @@ export function CustomRangesPanel({ bounds, onChange }: CustomRangesPanelProps) 
         <div className="range-inputs">
           <input
             type="number"
+            min={1}
+            max={999}
             className="num-input"
             aria-label="Multiplication B minimum"
             value={bounds.mulMinB}
             onChange={(e) => updateNum('mulMinB', e.target.value)}
+            onBlur={() => normalizePair('mulMinB', 'mulMaxB')}
           />
           <span className="muted">to</span>
           <input
             type="number"
+            min={1}
+            max={999}
             className="num-input"
             aria-label="Multiplication B maximum"
             value={bounds.mulMaxB}
             onChange={(e) => updateNum('mulMaxB', e.target.value)}
+            onBlur={() => normalizePair('mulMinB', 'mulMaxB')}
           />
         </div>
       </div>
+
+      {hasReversed && (
+        <div className="warn-text" style={{ gridColumn: '1 / -1', fontSize: '0.75rem' }} role="status">
+          Min is greater than max — bounds will be swapped automatically.
+        </div>
+      )}
 
       <div className="range-group" style={{ gridColumn: '1 / -1' }}>
         <span className="range-label">Operations</span>

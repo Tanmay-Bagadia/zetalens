@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TopBar, type ViewId } from './components/TopBar';
+import { getSessionElapsedMs } from './engine/analytics';
 import type { BenchmarkCategory } from './engine/benchmarks';
 import {
   DEFAULT_CLASSIC_BOUNDS,
@@ -48,11 +49,7 @@ export function App() {
   }, [store.ready, store.preferences, prefsHydrated, setTheme]);
 
   const totalDurationMs = useMemo(
-    () =>
-      store.sessions.reduce(
-        (acc, s) => acc + (s.config.durationMs ?? Math.max(30_000, s.endedAt - s.startedAt)),
-        0,
-      ),
+    () => store.sessions.reduce((acc, s) => acc + getSessionElapsedMs(s), 0),
     [store.sessions],
   );
 

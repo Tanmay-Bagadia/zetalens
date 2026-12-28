@@ -5,6 +5,7 @@ import {
   buildMultiplicationHeatmap,
   buildQuantHeatmap,
   buildSubtractionHeatmap,
+  getSessionElapsedMs,
 } from '../engine/analytics';
 import { buildPatternSummaries } from '../engine/bandit';
 import {
@@ -42,13 +43,13 @@ interface WeaknessesViewProps {
 function statusDisplay(status: CompanyStatus): { label: string; dot: string; textClass: string } {
   switch (status) {
     case 'meets':
-      return { label: 'Meets target', dot: 'var(--good)', textClass: 'good-text' };
+      return { label: 'On pace', dot: 'var(--good)', textClass: 'good-text' };
     case 'close':
       return { label: 'Close', dot: 'var(--warn)', textClass: 'warn-text' };
     case 'building':
       return { label: 'Building', dot: 'var(--bad)', textClass: 'bad-text' };
     case 'untested':
-      return { label: 'Untested', dot: 'var(--ink-muted)', textClass: 'muted' };
+      return { label: 'No std run', dot: 'var(--ink-muted)', textClass: 'muted' };
   }
 }
 
@@ -76,11 +77,7 @@ export function WeaknessesView({
     [attempts, modeScope],
   );
   const scopedDurationMs = useMemo(
-    () =>
-      scopedSessions.reduce(
-        (acc, s) => acc + (s.config.durationMs ?? Math.max(30_000, s.endedAt - s.startedAt)),
-        0,
-      ),
+    () => scopedSessions.reduce((acc, s) => acc + getSessionElapsedMs(s), 0),
     [scopedSessions],
   );
   const scopedArms = useMemo(
@@ -210,7 +207,11 @@ export function WeaknessesView({
                     <>
                       <span className="summary-value muted">{'\u2014'}</span>
                       <div className="toolbar-inline" style={{ justifyContent: 'space-between', gap: '8px' }}>
-                        <span className="summary-sub">Target: {cat.targetLine}+ {cat.unit}</span>
+                        <span className="summary-sub">
+                          {cat.unqualifiedCount > 0
+                            ? `No std ${cat.category === 'quant_80_in_8' ? '80-in-8' : '120s'} run yet`
+                            : `Target: ${cat.targetLine}+ ${cat.unit}`}
+                        </span>
                         {onQuickPractice && (
                           <button
                             type="button"
@@ -260,7 +261,7 @@ export function WeaknessesView({
                       Slowest patterns
                     </h2>
                     <span className="muted" style={{ fontSize: '0.75rem' }}>
-                      Ranked by estimated time lost per 2-minute game
+                      Personal Par = your 25th-percentile clean solve speed {'\u00b7'} Stalls = {'>'}1.8{'\u00d7'} your median
                     </span>
                   </div>
                   <button
@@ -308,7 +309,9 @@ export function WeaknessesView({
                         <th>Pattern</th>
                         {advancedOpen && <th className="num">Window</th>}
                         <th className="num">Avg speed</th>
-                        <th className="num">Target</th>
+                        <th className="num" title="Your 25th-percentile clean solve speed">
+                          Personal Par
+                        </th>
                         <th className="num">Time lost / 2m</th>
                         <th className="num">Mistakes</th>
                         {advancedOpen && <th>Drill share</th>}
@@ -467,10 +470,10 @@ export function WeaknessesView({
           <section className="section-block">
             <div style={{ marginBottom: '12px' }}>
               <h2 className="section-heading" style={{ margin: 0 }}>
-                Trading &amp; quant interview reference
+                Arithmetic pace reference
               </h2>
               <span className="muted" style={{ fontSize: '0.75rem' }}>
-                Target mental math readiness across common proprietary trading and market-making firms
+                Community-reported arithmetic pace references from standard 120s / 80-in-8 runs (not official hiring cutoffs)
               </span>
             </div>
 
@@ -483,7 +486,7 @@ export function WeaknessesView({
                     <th className="num">Classic 120s</th>
                     <th className="num">80-in-8 Net</th>
                     <th className="num">Quant Sprint</th>
-                    <th>Your status</th>
+                    <th>Pace match</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -568,8 +571,8 @@ export function WeaknessesView({
               </div>
               <Heatmap heatmap={heatmap} onSelectPattern={onDrillPattern} />
               <div className="heatmap-legend muted">
-                <span><i className="hm-swatch hm-good" /> Faster than target</span>
-                <span><i className="hm-swatch hm-neutral" /> On target</span>
+                <span><i className="hm-swatch hm-good" /> Faster than par</span>
+                <span><i className="hm-swatch hm-neutral" /> On par</span>
                 <span><i className="hm-swatch hm-warn" /> Slightly slow</span>
                 <span><i className="hm-swatch hm-bad-mid" /> Slow / errors</span>
                 <span><i className="hm-swatch hm-bad-high" /> Major leak / misses</span>

@@ -45,9 +45,14 @@ export function SessionReport({
   const selectedAttempt = selectedIdx >= 0 ? attempts[selectedIdx] ?? null : null;
 
   const is80 = session.config.mode === 'quant_80_in_8';
-  const totalSplit = Math.max(1, session.medianThinkMs + session.medianTypeMs);
-  const thinkPct = Math.round((session.medianThinkMs / totalSplit) * 100);
-  const typePct = 100 - thinkPct;
+  const rawSplitSum = session.medianThinkMs + session.medianTypeMs;
+  const hasSplit = session.correctCount > 0 && rawSplitSum > 0;
+  const thinkPct = hasSplit ? Math.round((session.medianThinkMs / rawSplitSum) * 100) : 0;
+  const typePct = hasSplit ? 100 - thinkPct : 0;
+  const correctedCount = useMemo(
+    () => attempts.filter((a) => a.correct && a.wrongAttempts.length > 0).length,
+    [attempts],
+  );
 
   const benchmark = useMemo(() => evaluateSessionBenchmark(session), [session]);
   const benchmarkDef = benchmark ? CATEGORY_BENCHMARKS[benchmark.category] : null;
@@ -118,7 +123,7 @@ export function SessionReport({
               onClick={onChangeMode}
               title="Back to mode and duration setup"
             >
-              New sprint
+              Change mode
             </button>
           )}
           {onPlayAgain && (
@@ -155,15 +160,19 @@ export function SessionReport({
         <div className="summary-item">
           <span className="summary-label">Think vs type</span>
           <span className="summary-value">
-            {thinkPct}% / {typePct}%
+            {hasSplit ? `${thinkPct}% / ${typePct}%` : '\u2014'}
           </span>
           <span className="summary-sub">
-            {formatSpeed(session.medianThinkMs)} / {formatSpeed(session.medianTypeMs)}
+            {hasSplit
+              ? `${formatSpeed(session.medianThinkMs)} / ${formatSpeed(session.medianTypeMs)}`
+              : 'No solved questions'}
           </span>
-          <div className="split-bar" aria-hidden="true">
-            <div className="split-bar-think" style={{ width: `${thinkPct}%` }} />
-            <div className="split-bar-type" style={{ width: `${typePct}%` }} />
-          </div>
+          {hasSplit && (
+            <div className="split-bar" aria-hidden="true">
+              <div className="split-bar-think" style={{ width: `${thinkPct}%` }} />
+              <div className="split-bar-type" style={{ width: `${typePct}%` }} />
+            </div>
+          )}
         </div>
 
         <div className="summary-item">
@@ -172,7 +181,11 @@ export function SessionReport({
             {session.stallCount}
           </span>
           <span className="summary-sub">
-            {attempts.filter((a) => a.wrongAttempts.length > 0).length} corrected
+            {is80
+              ? correctedCount > 0
+                ? `${session.wrongCount} missed \u00b7 ${correctedCount} edited`
+                : `${session.wrongCount} missed`
+              : `${correctedCount} corrected`}
           </span>
         </div>
       </section>
@@ -206,6 +219,11 @@ export function SessionReport({
               {benchmark.isCustomBounds && (
                 <span className="muted" style={{ fontSize: '0.75rem' }}>
                   (custom ranges)
+                </span>
+              )}
+              {!benchmark.isOfficial && (
+                <span className="muted" style={{ fontSize: '0.75rem' }}>
+                  {'\u00b7'} Not counted toward Analytics readiness (requires standard 120s default bounds)
                 </span>
               )}
             </div>
@@ -281,16 +299,18 @@ export function SessionReport({
         )}
       </section>
 
-      <section className="section-block">
-        <h2 className="section-heading">30s pace curve (solves per minute)</h2>
-        <div className="chart-box">
-          <Sparkline
-            points={sparkPoints}
-            height={136}
-            emptyText="Complete a few problems to plot pace splits."
-          />
-        </div>
-      </section>
+      {session.fatigueSplits.length >= 2 && (
+        <section className="section-block">
+          <h2 className="section-heading">30s pace curve (solves per minute)</h2>
+          <div className="chart-box">
+            <Sparkline
+              points={sparkPoints}
+              height={136}
+              emptyText="Complete a few problems to plot pace splits."
+            />
+          </div>
+        </section>
+      )}
 
       <section className="section-block">
         <div

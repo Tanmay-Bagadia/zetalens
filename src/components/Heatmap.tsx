@@ -66,7 +66,7 @@ export function Heatmap({ heatmap, onSelectPattern }: HeatmapProps) {
                         ? formatSpeed(cell.medianMs)
                         : 'Miss';
                   const targetLabel =
-                    cell.parMs !== null ? `${cell.parMs}ms target` : 'target calibrating';
+                    cell.parMs !== null ? `${cell.parMs}ms personal par` : 'par calibrating';
                   const title =
                     cell.count === 0
                       ? `Drill ${cell.rowLabel}`

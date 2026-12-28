@@ -344,6 +344,8 @@ a:focus-visible {
 }
 
 .play-config {
+  width: 100%;
+  max-width: 720px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -370,15 +372,118 @@ a:focus-visible {
 
 .hud-strip {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
-  gap: 36px;
+  gap: 20px 36px;
   margin-bottom: 24px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 1.125rem;
   font-weight: 500;
   color: var(--ink-muted);
+}
+
+.hud-mobile-actions {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-sans);
+}
+
+.exit-confirm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 0.8125rem;
+  color: var(--ink);
+  text-align: center;
+}
+
+.format-hint {
+  margin-top: 8px;
+  font-size: 0.75rem;
+  font-family: var(--font-mono);
+  text-align: center;
+}
+
+.ready-features {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  max-width: 68ch;
+}
+
+.touch-only {
+  display: none;
+}
+
+.desktop-only {
+  display: inline;
+}
+
+/* Mobile Swiss Hairline Math Keypad */
+.math-keypad {
+  width: 100%;
+  max-width: 340px;
+  margin-top: 20px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.kp-btn {
+  min-height: 48px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.125rem;
+  font-weight: 500;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  user-select: none;
+  transition: background-color 80ms ease, transform 80ms var(--ease-out);
+}
+
+.kp-btn:active:not(:disabled) {
+  background: var(--surface-subtle);
+  transform: scale(0.97);
+}
+
+.kp-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.kp-btn--fn {
+  background: var(--surface-subtle);
+  font-size: 0.9375rem;
+  color: var(--ink-muted);
+}
+
+.kp-btn--wide {
+  grid-column: span 2;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+}
+
+.kp-btn--submit {
+  grid-column: span 2;
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+  font-size: 1.125rem;
 }
 
 .hud-primary {
@@ -898,6 +1003,8 @@ a:focus-visible {
   transform: translateX(100%);
   transition: transform 200ms var(--ease-out);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .drawer-panel--open {
@@ -1090,16 +1197,59 @@ a:focus-visible {
   }
   .play-stage--running .play-center {
     justify-content: flex-start;
-    padding-top: 20px;
-    padding-bottom: 72px;
+    padding-top: 12px;
+    padding-bottom: 32px;
   }
   .hud-strip {
-    gap: 24px;
-    margin-bottom: 16px;
+    width: 100%;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .hud-mobile-actions {
+    display: inline-flex;
+  }
+  .focus-footer-hint {
+    display: none;
+  }
+  .ranges-panel {
+    grid-template-columns: 1fr;
+    padding: 12px;
+    gap: 12px;
+  }
+  .pill {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 12px;
+  }
+  .btn {
+    min-height: 40px;
+    padding: 6px 14px;
+  }
+  .btn-sm {
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .heatmap-cell-btn {
+    min-height: 40px;
+    padding: 6px 8px;
+    justify-content: center;
+  }
+  .table-wrap,
+  .heatmap-scroll {
+    background-image: linear-gradient(to left, var(--hairline), transparent 18px);
+    background-position: right top;
+    background-repeat: no-repeat;
+    background-size: 18px 100%;
   }
   .equation {
     font-size: clamp(2.125rem, 10vw, 3.25rem);
-    margin-bottom: 18px;
+    margin-bottom: 16px;
   }
   .answer-input {
     width: min(220px, 78vw);
@@ -1108,6 +1258,7 @@ a:focus-visible {
   .select-clean,
   .num-input {
     font-size: 1rem;
+    min-height: 40px;
   }
   .choice-grid {
     width: 100%;
@@ -1131,19 +1282,15 @@ a:focus-visible {
   .tier-bar-wrap {
     padding: 6px 10px 18px;
   }
-  .focus-footer-hint {
-    left: 14px;
-    right: 14px;
-    bottom: calc(14px + env(safe-area-inset-bottom));
-    justify-content: space-between;
-  }
-  .focus-footer-btn {
-    min-height: 36px;
-    padding: 4px 8px;
-  }
 }
 
 @media (hover: none) and (pointer: coarse) {
+  .desktop-only {
+    display: none;
+  }
+  .touch-only {
+    display: inline;
+  }
   .play-hint-bar,
   .choice-btn .keycap,
   .focus-footer-btn .keycap {
@@ -1215,7 +1362,6 @@ a:focus-visible {
   font-size: 0.875rem;
   color: var(--ink);
   position: relative;
-  max-width: 78ch;
 }
 
 .takeaway-list li::before {

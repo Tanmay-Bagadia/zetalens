@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PATTERN_LABELS, DRILLABLE_PATTERNS } from '../engine/classifier';
 import { getMethodsForQuestion } from '../engine/methods/registry';
+import { isTerminatingDecimal } from '../engine/rational';
 import type { SessionState } from '../engine/sessionFsm';
 import type {
   AttemptRecord,
@@ -14,6 +15,7 @@ import type {
 } from '../engine/types';
 import { CustomRangesPanel } from '../components/CustomRangesPanel';
 import { ChevronIcon } from '../components/Icons';
+import { MobileMathKeypad } from '../components/MobileMathKeypad';
 import { SessionReport } from '../components/SessionReport';
 
 interface PlayViewProps {
@@ -72,8 +74,17 @@ export function PlayView({
 }: PlayViewProps) {
   const [rangesOpen, setRangesOpen] = useState(false);
   const [showHint, setShowHint] = useState(false);
+  const [confirmExit, setConfirmExit] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 640
+      : false,
+  );
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const startBtnRef = useRef<HTMLButtonElement | null>(null);
   const keyKindRef = useRef<'insert' | 'delete' | 'clear'>('insert');
+  const activeQIdRef = useRef<string | null>(null);
+  const confirmTimerRef = useRef<number | null>(null);
 
   const isRunning = sessionState.status === 'RUNNING';
   const isFinished = sessionState.status === 'FINISHED' && !sessionState.aborted && lastReport !== null;
@@ -84,17 +95,71 @@ export function PlayView({
     (config.mode === 'adaptive_bandit' || config.mode === 'pattern_drill') &&
     config.drillStyle === 'deliberate';
 
-  // Reset hint toggle whenever a new question appears
+  useEffect(() => {
+    const mq = window.matchMedia('(pointer: coarse)');
+    const update = () => setIsMobileViewport(mq.matches || window.innerWidth <= 640);
+    update();
+    mq.addEventListener('change', update);
+    window.addEventListener('resize', update);
+    return () => {
+      mq.removeEventListener('change', update);
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+
+  const currentQuestion = sessionState.currentQuestion;
+  const useMathKeypad =
+    isRunning &&
+    isMobileViewport &&
+    !(is80 && config.choiceMode) &&
+    currentQuestion !== null &&
+    (config.mode === 'quant_sprint' ||
+      (is80 && !config.choiceMode) ||
+      !currentQuestion.integerOnly);
+
+  const clearConfirmTimer = useCallback(() => {
+    if (confirmTimerRef.current !== null) {
+      window.clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = null;
+    }
+  }, []);
+
+  const requestAbort = useCallback(() => {
+    if (sessionState.attempts.length >= 5 && !confirmExit) {
+      setConfirmExit(true);
+      clearConfirmTimer();
+      confirmTimerRef.current = window.setTimeout(() => {
+        setConfirmExit(false);
+        confirmTimerRef.current = null;
+      }, 3000);
+      return;
+    }
+    clearConfirmTimer();
+    setConfirmExit(false);
+    onAbort();
+    window.setTimeout(() => startBtnRef.current?.focus(), 0);
+  }, [sessionState.attempts.length, confirmExit, clearConfirmTimer, onAbort]);
+
+  // Reset hint, confirmExit, and DOM input cleanly whenever question changes (stops transition bleed)
   useEffect(() => {
     setShowHint(false);
-  }, [sessionState.currentQuestion?.id]);
+    setConfirmExit(false);
+    clearConfirmTimer();
+    activeQIdRef.current = currentQuestion?.id ?? null;
+    if (inputRef.current && inputRef.current.value !== '') {
+      inputRef.current.value = '';
+    }
+  }, [currentQuestion?.id, clearConfirmTimer]);
 
-  // Autofocus answer input immediately when entering RUNNING
+  // Cleanup exit timer on unmount
+  useEffect(() => () => clearConfirmTimer(), [clearConfirmTimer]);
+
+  // Autofocus answer input immediately when entering RUNNING (desktop / native input mode)
   useEffect(() => {
-    if (isRunning && !(is80 && config.choiceMode)) {
+    if (isRunning && !(is80 && config.choiceMode) && !useMathKeypad) {
       inputRef.current?.focus();
     }
-  }, [isRunning, is80, config.choiceMode, sessionState.currentQuestion?.id]);
+  }, [isRunning, is80, config.choiceMode, useMathKeypad, currentQuestion?.id]);
 
   // Global keyboard controls respecting Tab accessibility revision
   useEffect(() => {
@@ -127,7 +192,7 @@ export function PlayView({
       if (isRunning) {
         if (e.key === 'Escape') {
           e.preventDefault();
-          onAbort();
+          requestAbort();
           return;
         }
         // Tab quick-restart ONLY while RUNNING with answer input (or choice view) active
@@ -166,7 +231,7 @@ export function PlayView({
     config.choiceMode,
     onStart,
     onReset,
-    onAbort,
+    requestAbort,
     onSubmit,
     onMarkHintUsed,
   ]);
@@ -451,12 +516,15 @@ export function PlayView({
       <div className="play-center">
         {!isRunning ? (
           <div className="ready-box">
-            <h1 className="ready-title">Press Space or Enter to start</h1>
+            <h1 className="ready-title">
+              <span className="desktop-only">Press Space or Enter to start</span>
+              <span className="touch-only">Tap Start to begin</span>
+            </h1>
             <p className="ready-sub">
               {config.mode === 'classic'
                 ? 'Classic Zetamac bounds with zero-latency auto-advance. Question 1 appears when the clock starts.'
                 : config.mode === 'quant_sprint'
-                  ? 'Mixed 2×2 multiplication, near-squares, clean decimals, friendly fractions, and missing operands.'
+                  ? 'Mixed 2×2 multiplication, percentages, squares, place value, decimals, fractions, and missing operands.'
                   : config.mode === 'quant_80_in_8'
                     ? config.choiceMode
                       ? '80 questions in 8 minutes. +1 correct, −1 wrong. Press 1–4 or tap an option to commit.'
@@ -467,16 +535,25 @@ export function PlayView({
                         ? 'Replaying your slowest recorded problems in order.'
                         : 'Adaptive drill draws from your costliest recent patterns while exploring under-sampled skills.'}
             </p>
+            <div className="ready-features muted">
+              Think/Type split {'\u00b7'} Factor heatmaps {'\u00b7'} Adaptive weakness drills {'\u00b7'}{' '}
+              <span style={{ whiteSpace: 'nowrap' }}>80-in-8 sim</span>
+            </div>
             {(config.mode === 'classic' || config.mode === 'quant_sprint' || config.mode === 'quant_80_in_8') && (
               <div className="ready-benchmark mono muted">
                 {config.mode === 'classic'
-                  ? 'Classic 120s targets: 55+ Interview Ready · 70+ Top firms · 85+ Elite'
+                  ? 'Classic 120s: 60+ Interview Ready · 75+ Strong · 95+ Elite'
                   : config.mode === 'quant_80_in_8'
-                    ? '80-in-8 targets: 55+ Optiver pass · 65+ Competitive · 73+ Elite'
-                    : 'Quant Sprint 120s targets: 28+ Interview Ready · 38+ Strong · 48+ Elite'}
+                    ? '80-in-8: 55+ Optiver pass · 65+ Competitive · 73+ Elite'
+                    : 'Quant Sprint 120s: 28+ Interview Ready · 38+ Strong · 48+ Elite'}
               </div>
             )}
-            <button type="button" className="btn btn--primary" onClick={() => onStart()}>
+            <button
+              ref={startBtnRef}
+              type="button"
+              className="btn btn--primary"
+              onClick={() => onStart()}
+            >
               Start session
             </button>
             <div className="play-hint-bar">
@@ -484,10 +561,10 @@ export function PlayView({
                 <span className="keycap">Space</span> start
               </span>
               <span className="play-hint-item">
-                <span className="keycap">Alt+R</span> reset
+                <span className="keycap">Tab</span> restart (in-run)
               </span>
               <span className="play-hint-item">
-                <span className="keycap">Esc</span> end run
+                <span className="keycap">Esc</span> exit
               </span>
             </div>
           </div>
@@ -520,62 +597,132 @@ export function PlayView({
               >
                 {is80 ? (activeScore >= 0 ? `+${activeScore}` : `${activeScore}`) : activeScore}
               </span>
+              <div className="hud-mobile-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn--ghost"
+                  tabIndex={-1}
+                  onClick={() => onStart()}
+                >
+                  Restart
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${confirmExit ? 'btn--danger' : 'btn--ghost'}`}
+                  tabIndex={-1}
+                  onClick={requestAbort}
+                >
+                  {confirmExit ? 'Confirm' : 'Exit'}
+                </button>
+              </div>
             </div>
 
-            {sessionState.currentQuestion && (
-              <>
-                <div className="equation">{sessionState.currentQuestion.display}</div>
+            {confirmExit && (
+              <div className="exit-confirm-bar" role="status">
+                <span>
+                  Discard this run ({sessionState.attempts.length} answered)? Press{' '}
+                  <span className="keycap">Esc</span> again to exit.
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn--ghost"
+                  onClick={() => {
+                    clearConfirmTimer();
+                    setConfirmExit(false);
+                  }}
+                >
+                  Keep going
+                </button>
+              </div>
+            )}
 
-                {is80 && config.choiceMode && sessionState.currentQuestion.choices ? (
-                  <div className="choice-grid" role="group" aria-label="Answer choices">
-                    {sessionState.currentQuestion.choices.map((choice, idx) => (
-                      <button
-                        key={`${sessionState.currentQuestion?.id}-${choice}`}
-                        type="button"
-                        className="choice-btn"
-                        onClick={() => onSubmit(choice)}
-                      >
-                        <span className="keycap">{idx + 1}</span>
-                        <span>{choice.replace(/-/g, '\u2212')}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    inputMode={
-                      sessionState.currentQuestion.integerOnly
-                        ? 'numeric'
-                        : sessionState.currentQuestion.kind === 'fraction_op'
-                          ? 'text'
-                          : 'decimal'
-                    }
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    aria-label="Answer"
-                    className={`answer-input ${sessionState.lastFeedback === 'wrong' ? 'answer-input--wrong' : ''}`}
-                    value={sessionState.input}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Backspace' || e.key === 'Delete') {
-                        keyKindRef.current = 'delete';
-                      } else if (e.key === 'Enter' && is80) {
-                        e.preventDefault();
-                        onSubmit();
-                      } else {
-                        keyKindRef.current = 'insert';
-                      }
-                    }}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const kind = val.length === 0 ? 'clear' : keyKindRef.current;
-                      onKeystroke(val, kind);
-                      keyKindRef.current = 'insert';
-                    }}
-                  />
-                )}
+            {currentQuestion && (() => {
+              const needsFraction = !isTerminatingDecimal(currentQuestion.answer);
+              const typingLongDecimal = needsFraction && /\.\d{4,}/.test(sessionState.input);
+              return (
+                <>
+                  <div className="equation">{currentQuestion.display}</div>
+
+                  {is80 && config.choiceMode && currentQuestion.choices ? (
+                    <div className="choice-grid" role="group" aria-label="Answer choices">
+                      {currentQuestion.choices.map((choice, idx) => (
+                        <button
+                          key={`${currentQuestion.id}-${choice}`}
+                          type="button"
+                          className="choice-btn"
+                          onClick={(e) => {
+                            if (e.detail > 0) e.currentTarget.blur();
+                            onSubmit(choice);
+                          }}
+                        >
+                          <span className="keycap">{idx + 1}</span>
+                          <span>{choice.replace(/-/g, '\u2212')}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <>
+                      <input
+                        ref={inputRef}
+                        type="text"
+                        readOnly={useMathKeypad}
+                        inputMode={
+                          useMathKeypad
+                            ? 'none'
+                            : currentQuestion.integerOnly
+                              ? 'numeric'
+                              : currentQuestion.kind === 'fraction_op' || needsFraction
+                                ? 'text'
+                                : 'decimal'
+                        }
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        aria-label="Answer"
+                        className={`answer-input ${sessionState.lastFeedback === 'wrong' ? 'answer-input--wrong' : ''}`}
+                        value={sessionState.input}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Backspace' || e.key === 'Delete') {
+                            keyKindRef.current = 'delete';
+                          } else if (e.key === 'Enter' && is80) {
+                            e.preventDefault();
+                            onSubmit();
+                          } else {
+                            keyKindRef.current = 'insert';
+                          }
+                        }}
+                        onChange={(e) => {
+                          if (activeQIdRef.current !== currentQuestion.id) {
+                            e.currentTarget.value = '';
+                            return;
+                          }
+                          const val = e.target.value;
+                          const kind = val.length === 0 ? 'clear' : keyKindRef.current;
+                          onKeystroke(val, kind);
+                          keyKindRef.current = 'insert';
+                        }}
+                      />
+                      {needsFraction && (
+                        <div className={`format-hint ${typingLongDecimal ? 'warn-text' : 'muted'}`}>
+                          Enter reduced fraction (e.g. a/b)
+                        </div>
+                      )}
+                      {useMathKeypad && (
+                        <MobileMathKeypad
+                          value={sessionState.input}
+                          showSubmit={is80}
+                          onInsert={(ch) => onKeystroke(`${sessionState.input}${ch}`, 'insert')}
+                          onBackspace={() => {
+                            if (sessionState.input.length === 0) return;
+                            onKeystroke(sessionState.input.slice(0, -1), 'delete');
+                          }}
+                          onClear={() => onKeystroke('', 'clear')}
+                          onSubmit={() => onSubmit()}
+                        />
+                      )}
+                    </>
+                  )}
 
                 {isDeliberate && (
                   <div className="deliberate-hint">
@@ -626,7 +773,8 @@ export function PlayView({
                   </div>
                 )}
               </>
-            )}
+              );
+            })()}
           </>
         )}
       </div>
@@ -643,11 +791,11 @@ export function PlayView({
           </button>
           <button
             type="button"
-            className="focus-footer-btn"
+            className={`focus-footer-btn ${confirmExit ? 'bad-text' : ''}`}
             tabIndex={-1}
-            onClick={() => onReset()}
+            onClick={requestAbort}
           >
-            <span className="keycap">Esc</span> exit
+            <span className="keycap">Esc</span> {confirmExit ? 'confirm exit' : 'exit'}
           </button>
         </div>
       )}

@@ -17,8 +17,10 @@ interface SparklineProps {
   decimals?: number;
   height?: number;
   colorVar?: string;
+  connectLine?: boolean;
   referenceLine?: SparkReferenceLine;
   emptyText?: string;
+  hintText?: string;
 }
 
 export function Sparkline({
@@ -27,8 +29,10 @@ export function Sparkline({
   decimals = 0,
   height = 148,
   colorVar = 'var(--ink)',
+  connectLine = true,
   referenceLine,
   emptyText = 'Not enough data yet.',
+  hintText = 'Hover a point for exact values.',
 }: SparklineProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -135,7 +139,7 @@ export function Sparkline({
           </g>
         )}
 
-        {points.length > 1 && (
+        {connectLine && points.length > 1 && (
           <path
             d={pathD}
             fill="none"
@@ -185,7 +189,7 @@ export function Sparkline({
         })}
       </svg>
       <div className="chart-legend" style={{ minHeight: '1.2em', marginTop: '4px' }}>
-        {hovered ? `${hovered.label}: ${hovered.detail}` : 'Hover a point for exact values.'}
+        {hovered ? `${hovered.label}: ${hovered.detail}` : hintText}
       </div>
     </div>
   );

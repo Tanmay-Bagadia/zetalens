@@ -83,8 +83,18 @@ export function QuestionTable({
             <th className="num">Answer</th>
             <th className="num">{renderSort('totalMs', 'Total')}</th>
             <th className="num">{renderSort('thinkMs', 'Think')}</th>
-            <th className="num">{renderSort('typeMs', 'Type')}</th>
-            <th className="num">{renderSort('delta', 'vs Target')}</th>
+            <th
+              className="num"
+              title="First keystroke to final answer (includes edits/corrections)"
+            >
+              {renderSort('typeMs', 'Type')}
+            </th>
+            <th
+              className="num"
+              title="Delta vs your personal 25th-percentile clean solve speed"
+            >
+              {renderSort('delta', 'vs Par')}
+            </th>
             <th>Wrong tries</th>
             <th>Status</th>
           </tr>
@@ -120,11 +130,13 @@ export function QuestionTable({
                 <td className="num">{ans}</td>
                 <td className="num" title={`${a.totalMs}ms`}>{formatSpeed(a.totalMs)}</td>
                 <td className="num muted" title={`${a.thinkMs}ms`}>{formatSpeed(a.thinkMs)}</td>
-                <td className="num muted" title={`${a.typeMs}ms`}>{formatSpeed(a.typeMs)}</td>
+                <td className="num muted" title={`${a.typeMs}ms (first keystroke to answer, includes edits)`}>
+                  {formatSpeed(a.typeMs)}
+                </td>
                 {deltaMs !== null ? (
                   <td
                     className={`num ${deltaMs <= 0 ? 'good-text' : deltaMs > 800 ? 'bad-text' : 'warn-text'}`}
-                    title={`${deltaMs > 0 ? `+${deltaMs}` : `${deltaMs}`}ms vs personal target`}
+                    title={`${deltaMs > 0 ? `+${deltaMs}` : `${deltaMs}`}ms vs personal par`}
                   >
                     {formatDeltaSpeed(deltaMs)}
                   </td>
