@@ -158,7 +158,7 @@ export function SessionReport({
         </div>
 
         <div className="summary-item">
-          <span className="summary-label">Think vs type</span>
+          <span className="summary-label">Think vs type/edit</span>
           <span className="summary-value">
             {hasSplit ? `${thinkPct}% / ${typePct}%` : '\u2014'}
           </span>

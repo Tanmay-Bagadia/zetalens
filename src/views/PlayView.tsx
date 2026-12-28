@@ -75,6 +75,9 @@ export function PlayView({
   const [rangesOpen, setRangesOpen] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [confirmExit, setConfirmExit] = useState(false);
+  const [isCoarsePointer, setIsCoarsePointer] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(pointer: coarse)').matches : false,
+  );
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 640
@@ -97,7 +100,10 @@ export function PlayView({
 
   useEffect(() => {
     const mq = window.matchMedia('(pointer: coarse)');
-    const update = () => setIsMobileViewport(mq.matches || window.innerWidth <= 640);
+    const update = () => {
+      setIsCoarsePointer(mq.matches);
+      setIsMobileViewport(mq.matches || window.innerWidth <= 640);
+    };
     update();
     mq.addEventListener('change', update);
     window.addEventListener('resize', update);
@@ -116,6 +122,7 @@ export function PlayView({
     (config.mode === 'quant_sprint' ||
       (is80 && !config.choiceMode) ||
       !currentQuestion.integerOnly);
+  const suppressOsKeyboard = useMathKeypad && isCoarsePointer;
 
   const clearConfirmTimer = useCallback(() => {
     if (confirmTimerRef.current !== null) {
@@ -154,12 +161,12 @@ export function PlayView({
   // Cleanup exit timer on unmount
   useEffect(() => () => clearConfirmTimer(), [clearConfirmTimer]);
 
-  // Autofocus answer input immediately when entering RUNNING (desktop / native input mode)
+  // Autofocus answer input immediately when entering RUNNING (desktop / hardware keyboard)
   useEffect(() => {
-    if (isRunning && !(is80 && config.choiceMode) && !useMathKeypad) {
+    if (isRunning && !(is80 && config.choiceMode) && !suppressOsKeyboard) {
       inputRef.current?.focus();
     }
-  }, [isRunning, is80, config.choiceMode, useMathKeypad, currentQuestion?.id]);
+  }, [isRunning, is80, config.choiceMode, suppressOsKeyboard, currentQuestion?.id]);
 
   // Global keyboard controls respecting Tab accessibility revision
   useEffect(() => {
@@ -517,8 +524,7 @@ export function PlayView({
         {!isRunning ? (
           <div className="ready-box">
             <h1 className="ready-title">
-              <span className="desktop-only">Press Space or Enter to start</span>
-              <span className="touch-only">Tap Start to begin</span>
+              {isCoarsePointer ? 'Tap Start session to begin' : 'Press Space or Enter to start'}
             </h1>
             <p className="ready-sub">
               {config.mode === 'classic'
@@ -665,9 +671,9 @@ export function PlayView({
                       <input
                         ref={inputRef}
                         type="text"
-                        readOnly={useMathKeypad}
+                        readOnly={suppressOsKeyboard}
                         inputMode={
-                          useMathKeypad
+                          suppressOsKeyboard
                             ? 'none'
                             : currentQuestion.integerOnly
                               ? 'numeric'

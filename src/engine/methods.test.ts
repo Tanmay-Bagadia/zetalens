@@ -234,5 +234,28 @@ describe('mental math method plugins (fuzz verification)', () => {
     const mFrac = getMethodsForQuestion(qFrac, null, 3);
     expect(mFrac[0]!.steps.some((s) => s.expression.includes('5/6 = 5/6'))).toBe(false);
     assertMethodValid(qFrac);
+
+    // 110 - 91 shift-base grammar: "Subtract 1 from both numbers" (never "to both numbers")
+    const qSub: Question = {
+      id: 'q-sub-grammar',
+      canonicalKey: 'sub|standard|110/1|91/1|19/1',
+      mode: 'classic',
+      op: 'sub',
+      kind: 'standard',
+      left: fromInt(110),
+      right: fromInt(91),
+      eqResult: fromInt(19),
+      answer: fromInt(19),
+      integerOnly: true,
+      display: '110 \u2212 91',
+      acceptedForms: ['19'],
+      patternTags: ['sub:1borrow'],
+      primaryTag: 'sub:1borrow',
+    };
+    const mSub = getMethodsForQuestion(qSub, null, 3);
+    const shiftCard = mSub.find((m) => m.id === 'shift-base-sub');
+    expect(shiftCard?.summary).toContain('Subtract 1 from both numbers');
+    expect(shiftCard?.summary).not.toContain('Subtract 1 to');
+    assertMethodValid(qSub);
   });
 });

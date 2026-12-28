@@ -23,12 +23,12 @@ export const shiftBaseSubtractPlugin: MethodPlugin = {
     const sa = a + shift;
     const sb = b + shift;
     const diff = sub(fromInt(sa), fromInt(sb));
-    const shiftLabel = shift > 0 ? `Add ${shift}` : `Subtract ${Math.abs(shift)}`;
+    const shiftLabel = shift > 0 ? `Add ${shift} to` : `Subtract ${Math.abs(shift)} from`;
 
     return {
       id: 'shift-base-sub',
       name: 'Shift to friendly base',
-      summary: `${shiftLabel} to both numbers to make the subtrahend a round ten (${sb}).`,
+      summary: `${shiftLabel} both numbers to make the subtrahend a round ten (${sb}).`,
       cognitiveCost: Math.abs(shift) <= 3 ? 1.85 : 2.35,
       steps: [
         step(

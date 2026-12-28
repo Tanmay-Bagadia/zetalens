@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { getMethodsForQuestion } from '../engine/methods/registry';
 import { deserializeRational, formatDisplay } from '../engine/rational';
 import type { AttemptRecord, PatternTag, Question } from '../engine/types';
@@ -41,11 +41,20 @@ export function MethodsDrawer({
   onDrillPattern,
 }: MethodsDrawerProps) {
   const open = attempt !== null;
+  const scrimRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
+    const scrimEl = scrimRef.current;
+    const blockScroll = (e: Event) => {
+      e.preventDefault();
+    };
+    scrimEl?.addEventListener('wheel', blockScroll, { passive: false });
+    scrimEl?.addEventListener('touchmove', blockScroll, { passive: false });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -61,7 +70,10 @@ export function MethodsDrawer({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      scrimEl?.removeEventListener('wheel', blockScroll);
+      scrimEl?.removeEventListener('touchmove', blockScroll);
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open, onClose, onStep]);
@@ -77,6 +89,7 @@ export function MethodsDrawer({
   return (
     <>
       <div
+        ref={scrimRef}
         className={`drawer-scrim ${open ? 'drawer-scrim--open' : ''}`}
         onClick={onClose}
         aria-hidden={!open}

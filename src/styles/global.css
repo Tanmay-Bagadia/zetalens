@@ -981,6 +981,7 @@ a:focus-visible {
   z-index: 40;
   opacity: 0;
   pointer-events: none;
+  touch-action: none;
   transition: opacity 180ms var(--ease-out);
 }
 
@@ -1234,6 +1235,16 @@ a:focus-visible {
   .icon-btn {
     width: 40px;
     height: 40px;
+  }
+  .heatmap-table th,
+  .heatmap-cell {
+    min-width: 62px;
+  }
+  .heatmap-row-label {
+    min-width: 58px;
+    position: sticky;
+    left: 0;
+    z-index: 1;
   }
   .heatmap-cell-btn {
     min-height: 40px;

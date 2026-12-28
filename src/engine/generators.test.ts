@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DRILLABLE_PATTERNS } from './classifier';
 import {
   COOLDOWN_SIZE,
+  buildChoices,
   checkQuestionInvariant,
   generate80In8Question,
   generateClassicQuestion,
@@ -11,7 +12,7 @@ import {
   normalizeClassicBounds,
   pushCooldown,
 } from './generators';
-import { eq, isInteger, parseUserAnswer, toSafeInt } from './rational';
+import { eq, fromFraction, isInteger, parseUserAnswer, toSafeInt } from './rational';
 import { createSeededRng } from './rng';
 import { DEFAULT_CLASSIC_BOUNDS } from './types';
 
@@ -163,6 +164,66 @@ describe('problem generators', () => {
         }
       }
       cooldown = pushCooldown(cooldown, q.canonicalKey);
+    }
+  });
+
+  it('keeps integer-answer fraction/decimal distractors strictly integral and magnitude-bounded', () => {
+    const rng = createSeededRng(555);
+    // 4/5 * 110 = 88 (preferFraction true, but answer is integer 88)
+    for (let i = 0; i < 30; i += 1) {
+      const choices = buildChoices({
+        op: 'mul',
+        kind: 'fraction_op',
+        left: fromFraction(4, 5),
+        right: fromFraction(110, 1),
+        answer: fromFraction(88, 1),
+        integerOnly: false,
+        preferFraction: true,
+        rng,
+      });
+      expect(choices).toHaveLength(4);
+      for (const c of choices) {
+        expect(c.includes('/'), `unexpected fraction distractor "${c}" for 4/5 × 110 = 88`).toBe(false);
+        expect(Number.isInteger(Number(c))).toBe(true);
+      }
+    }
+
+    // 0.25 * 20 = 5 -> tight integer distractors (no 45)
+    for (let i = 0; i < 30; i += 1) {
+      const choices = buildChoices({
+        op: 'mul',
+        kind: 'decimal_op',
+        left: fromFraction(1, 4),
+        right: fromFraction(20, 1),
+        answer: fromFraction(5, 1),
+        integerOnly: false,
+        preferFraction: false,
+        rng,
+      });
+      for (const c of choices) {
+        const v = Number(c);
+        expect(Number.isInteger(v)).toBe(true);
+        expect(Math.abs(v - 5), `out-of-range distractor ${v} for 5`).toBeLessThanOrEqual(6);
+      }
+    }
+
+    // 73 * 3 = 219 -> parity & units preserved, no ±200 swings (no 19, no 419)
+    for (let i = 0; i < 30; i += 1) {
+      const choices = buildChoices({
+        op: 'mul',
+        kind: 'standard',
+        left: fromFraction(73, 1),
+        right: fromFraction(3, 1),
+        answer: fromFraction(219, 1),
+        integerOnly: true,
+        preferFraction: false,
+        rng,
+      });
+      for (const c of choices) {
+        const v = Number(c);
+        expect(v % 10).toBe(9);
+        expect(Math.abs(v - 219), `excessive swing ${v} for 219`).toBeLessThanOrEqual(80);
+      }
     }
   });
 });

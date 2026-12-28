@@ -87,7 +87,7 @@ export function QuestionTable({
               className="num"
               title="First keystroke to final answer (includes edits/corrections)"
             >
-              {renderSort('typeMs', 'Type')}
+              {renderSort('typeMs', 'Type / edit')}
             </th>
             <th
               className="num"

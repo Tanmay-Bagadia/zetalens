@@ -146,7 +146,7 @@ function buildQuestion(params: {
   };
 }
 
-function buildChoices(params: {
+export function buildChoices(params: {
   op: Operation;
   kind: QuestionKind;
   left: Rational;
@@ -160,29 +160,71 @@ function buildChoices(params: {
   const candidates: Rational[] = [answer];
   const ansAbs = abs(answer);
   const ansInt = toSafeInt(answer);
-  const ansAbsInt = toSafeInt(ansAbs);
+  const ansIsInt = answer.d === 1n && ansInt !== null;
+  const ansAbsInt = ansInt !== null ? Math.abs(ansInt) : toSafeInt(ansAbs);
   const isPositive = answer.n > 0n;
 
   let offsets: Rational[];
-  if (integerOnly && ansInt !== null) {
-    if (op === 'mul') {
+  if (ansIsInt) {
+    if (integerOnly && op === 'mul') {
+      // Strictly preserve parity & units digit using magnitude-bounded multiples of 10
       const baseMulOffsets: number[] = [10, -10, 20, -20, 30, -30, 40, -40];
       const small = Math.min(
         Math.abs(toSafeInt(left) ?? 0),
         Math.abs(toSafeInt(right) ?? 0),
       );
-      if (small >= 2 && small <= 9 && !baseMulOffsets.includes(small * 10)) {
+      const maxSmallStep = Math.max(40, Math.floor(Math.abs(ansInt) * 0.35));
+      if (
+        small >= 2 &&
+        small <= 9 &&
+        small * 10 <= maxSmallStep &&
+        !baseMulOffsets.includes(small * 10)
+      ) {
         baseMulOffsets.push(small * 10, -small * 10);
       }
-      if (Math.abs(ansInt) >= 120) {
-        baseMulOffsets.push(100, -100, 200, -200);
+      if (Math.abs(ansInt) >= 300) {
+        baseMulOffsets.push(100, -100);
+      }
+      if (Math.abs(ansInt) >= 800) {
+        baseMulOffsets.push(200, -200);
       }
       if (Math.abs(ansInt) >= 500) {
-        baseMulOffsets.push(10, -10, 20, -20, 50, -50);
+        baseMulOffsets.push(50, -50);
       }
       offsets = baseMulOffsets.map((v) => fromInt(v));
+    } else if (!integerOnly) {
+      // Integer result from decimal, fraction, or percent op (e.g. 4/5 * 110 = 88, 0.25 * 20 = 5)
+      if (Math.abs(ansInt) < 20) {
+        offsets = [1, -1, 2, -2, 3, -3, 4, -4, 5, -5].map((v) => fromInt(v));
+      } else {
+        offsets = [
+          1,
+          -1,
+          2,
+          -2,
+          4,
+          -4,
+          10,
+          -10,
+          ...(Math.abs(ansInt) >= 60 ? [20, -20] : []),
+        ].map((v) => fromInt(v));
+      }
     } else if (op === 'add' || op === 'sub') {
-      offsets = [10, -10, 20, -20, 2, -2, 100, -100, 4, -4, 30, -30, 1, -1].map((v) => fromInt(v));
+      offsets = [
+        10,
+        -10,
+        20,
+        -20,
+        2,
+        -2,
+        ...(Math.abs(ansInt) >= 200 ? [100, -100] : []),
+        4,
+        -4,
+        30,
+        -30,
+        1,
+        -1,
+      ].map((v) => fromInt(v));
     } else {
       // Division: realistic quotient slips
       const evenLarge = Math.abs(ansInt) >= 10 && ansInt % 2 === 0;
@@ -273,18 +315,18 @@ function buildChoices(params: {
     if (answer.n >= 0n && alt.n < 0n) continue;
     if (isPositive && alt.n === 0n) continue;
     if (candidates.some((c) => eq(c, alt))) continue;
-    if (!preferFraction && !integerOnly && !isTerminatingDecimal(alt)) continue;
+    if (!preferFraction && !ansIsInt && !isTerminatingDecimal(alt)) continue;
     candidates.push(alt);
   }
 
-  // Fallback loop preserves parity/units digit for multiplication and decimal precision for decimals
+  // Fallback loop preserves parity/units digit for multiplication and integer type for integer answers
   let bump = 1;
   while (candidates.length < 4 && bump <= 40) {
     const stepVal =
-      integerOnly && op === 'mul'
+      ansIsInt && integerOnly && op === 'mul'
         ? fromInt(bump * 10)
-        : integerOnly
-          ? fromInt(bump * 2)
+        : ansIsInt
+          ? fromInt(Math.abs(ansInt) < 20 ? bump : bump * 2)
           : preferFraction
             ? fromFraction(bump, answer.d)
             : answer.d === 2n
@@ -297,7 +339,7 @@ function buildChoices(params: {
     bump += 1;
   }
 
-  return rng.shuffle(candidates).map((c) => formatCanonical(c, preferFraction));
+  return rng.shuffle(candidates).map((c) => formatCanonical(c, ansIsInt ? false : preferFraction));
 }
 
 function cmpSmallInt(r: Rational, threshold: number): boolean {
