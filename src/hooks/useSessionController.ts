@@ -71,6 +71,40 @@ export function buildSlowestReplayQuestions(attempts: readonly AttemptRecord[], 
   return out;
 }
 
+export function buildNearMissReplayQuestions(attempts: readonly AttemptRecord[], limit = 20): Question[] {
+  const candidates = [...attempts].sort((a, b) => {
+    const wrongDiff = (b.wrongAttempts.length > 0 ? 1 : 0) - (a.wrongAttempts.length > 0 ? 1 : 0);
+    if (wrongDiff !== 0) return wrongDiff;
+    if (b.thinkMs !== a.thinkMs) return b.thinkMs - a.thinkMs;
+    return b.totalMs - a.totalMs;
+  });
+  const seen = new Set<string>();
+  const out: Question[] = [];
+  for (const a of candidates) {
+    if (seen.has(a.canonicalKey)) continue;
+    seen.add(a.canonicalKey);
+    out.push(
+      questionFromSerialized({
+        id: `replay-nm-${out.length + 1}`,
+        canonicalKey: a.canonicalKey,
+        op: a.op,
+        kind: a.kind,
+        left: deserializeRational(a.left),
+        right: deserializeRational(a.right),
+        eqResult: deserializeRational(a.eqResult),
+        answer: deserializeRational(a.answer),
+        integerOnly: a.integerOnly,
+        display: a.display,
+        acceptedForms: a.acceptedForms,
+        patternTags: a.patternTags,
+        primaryTag: a.primaryTag,
+      }),
+    );
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 export function useSessionController({
   config,
   allAttempts,

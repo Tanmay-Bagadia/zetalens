@@ -4,11 +4,16 @@ import { getSessionElapsedMs } from './engine/analytics';
 import type { BenchmarkCategory } from './engine/benchmarks';
 import {
   DEFAULT_CLASSIC_BOUNDS,
+  type AttemptRecord,
   type PatternTag,
   type Question,
   type SessionConfig,
 } from './engine/types';
-import { buildSlowestReplayQuestions, useSessionController } from './hooks/useSessionController';
+import {
+  buildNearMissReplayQuestions,
+  buildSlowestReplayQuestions,
+  useSessionController,
+} from './hooks/useSessionController';
 import { useStore } from './hooks/useStore';
 import { useTheme } from './hooks/useTheme';
 import { HistoryView } from './views/HistoryView';
@@ -151,6 +156,26 @@ export function App() {
     setView('play');
   }, [config, controller, store.attempts]);
 
+  const handleReplayNearMisses = useCallback(
+    (nearMissAttempts: readonly AttemptRecord[]) => {
+      const list = buildNearMissReplayQuestions(nearMissAttempts, 20);
+      if (list.length === 0) return;
+      setReplayQuestions(list);
+      const next: SessionConfig = {
+        ...config,
+        mode: 'replay_slowest',
+        durationMs: 120_000,
+        questionLimit: list.length,
+        drillStyle: 'timed',
+        targetPattern: null,
+      };
+      setConfig(next);
+      controller.syncConfig(next);
+      setView('play');
+    },
+    [config, controller],
+  );
+
   const focusMode = view === 'play' && controller.state.status === 'RUNNING';
 
   // Alt+1/2/3 view switching never collides with typing
@@ -207,6 +232,7 @@ export function App() {
           onAbort={controller.abort}
           onMarkHintUsed={controller.markHintUsed}
           onReplaySlowest={handleReplaySlowest}
+          onReplayNearMisses={handleReplayNearMisses}
           onDrillPattern={handleDrillPattern}
           onSaveBounds={(b) => void store.updatePref('classicBounds', b)}
           onSaveDuration={(sec) => void store.updatePref('durationSec', sec)}
@@ -240,6 +266,7 @@ export function App() {
           onImport={store.importData}
           onToggleStar={(k, m) => void store.toggleStarredMethod(k, m)}
           onDrillPattern={handleDrillPattern}
+          onReplayNearMisses={handleReplayNearMisses}
         />
       )}
     </>

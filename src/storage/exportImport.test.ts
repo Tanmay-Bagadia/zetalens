@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fromInt, mul, serializeRational } from '../engine/rational';
-import type { AttemptRecord } from '../engine/types';
-import { buildAnkiTsv } from './exportImport';
+import { DEFAULT_CLASSIC_BOUNDS, type AttemptRecord, type SessionRecord } from '../engine/types';
+import { buildAnkiTsv, buildSessionMarkdown } from './exportImport';
 
 function makeMulAttempt(
   id: string,
@@ -112,5 +112,66 @@ describe('Anki TSV export', () => {
     const res = buildAnkiTsv([], {});
     expect(res.cardCount).toBe(0);
     expect(res.tsv).toBe('#separator:tab\n#html:true\n#tags column:3\n');
+  });
+
+  it('exports backspaced/slow-start near-misses to Anki and labels them in Markdown', () => {
+    const baseline = [1000, 1000, 1000, 1000, 1000].map((ms, i) =>
+      makeMulAttempt(`b-${i}`, 3, 2 + i, ms, {
+        primaryTag: 'mul:x3',
+        patternTags: ['mul:x3'],
+        thinkMs: 700,
+        typeMs: 300,
+      }),
+    );
+    const backspaced = makeMulAttempt('bs-1', 3, 8, 1000, {
+      primaryTag: 'mul:x3',
+      patternTags: ['mul:x3'],
+      thinkMs: 700,
+      typeMs: 300,
+      backspaceCount: 1,
+    });
+    const slowStart = makeMulAttempt('ss-1', 3, 9, 1700, {
+      primaryTag: 'mul:x3',
+      patternTags: ['mul:x3'],
+      thinkMs: 1500,
+      typeMs: 200,
+    });
+
+    const anki = buildAnkiTsv([...baseline, backspaced, slowStart], {});
+    expect(anki.cardCount).toBe(2);
+    expect(anki.tsv).toContain('3 \u00d7 8');
+    expect(anki.tsv).toContain('3 \u00d7 9');
+
+    const session: SessionRecord = {
+      id: 's1',
+      startedAt: 1700000000000,
+      endedAt: 1700000120000,
+      config: {
+        mode: 'classic',
+        durationMs: 120_000,
+        questionLimit: null,
+        drillStyle: 'timed',
+        targetPattern: null,
+        banditPolicy: 'ucb1',
+        choiceMode: false,
+        classicBounds: DEFAULT_CLASSIC_BOUNDS,
+      },
+      totalQuestions: 7,
+      correctCount: 7,
+      wrongCount: 0,
+      timeoutCount: 0,
+      netScore: 7,
+      medianTotalMs: 1000,
+      meanTotalMs: 1100,
+      medianThinkMs: 700,
+      medianTypeMs: 300,
+      stallCount: 0,
+      accuracy: 1,
+      fatigueSplits: [],
+    };
+    const md = buildSessionMarkdown(session, [...baseline, backspaced, slowStart]);
+    expect(md).toContain('**Near-misses (hesitated, still right):** 2');
+    expect(md).toContain('Near-miss (Backspaced)');
+    expect(md).toContain('Near-miss (Slow start)');
   });
 });

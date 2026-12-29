@@ -18,6 +18,11 @@ export const MIN_PAR_FLOOR_MS = 250;
 /** Multiplicative threshold above personal median that flags a stall. */
 export const STALL_MEDIAN_MULTIPLIER = 1.8;
 
+/** Hesitation (near-miss) detection thresholds for correct solves. */
+export const HESITATION_THINK_MULTIPLIER = 1.6;
+export const HESITATION_MIN_THINK_MS = 1200;
+export const HESITATION_MIN_THINK_EXCESS_MS = 400;
+
 /** Fatigue split bin size and trailing sliver merge threshold. */
 export const FATIGUE_BUCKET_SEC = 30;
 export const FATIGUE_SLIVER_MS = 5000;
@@ -27,6 +32,7 @@ export const BANDIT_WINDOW_SIZE = 30;
 export const UCB_EXPLORATION_C = 1.0;
 export const MISTAKE_PENALTY_SEC = 1.2;
 export const STALL_PENALTY_SEC = 0.5;
+export const HESITATION_PENALTY_SEC = 0.35;
 
 /** Cross-day retention decay parameters (exponential forgetting curve over days). */
 export const RETENTION_BASE_HALF_LIFE_DAYS = 4;

@@ -110,12 +110,12 @@ export function WeaknessesView({
   const handleExportAnki = () => {
     const { tsv, cardCount } = buildAnkiTsv(scopedAttempts, starredMethods);
     if (cardCount === 0) {
-      setNotice('No weak cards to export yet \u2014 only misses, stalls, wrong tries, and above-par solves are exported.');
+      setNotice('No weak cards to export yet \u2014 only misses, near-misses, stalls, and above-par solves are exported.');
       return;
     }
     const stamp = new Date().toISOString().slice(0, 10);
     triggerFileDownload(`zetalens-anki-${stamp}.tsv`, tsv, 'text/tab-separated-values;charset=utf-8');
-    setNotice(`Exported ${cardCount} weak Anki ${cardCount === 1 ? 'card' : 'cards'} (misses, stalls & slow solves) \u2014 File \u2192 Import in Anki.`);
+    setNotice(`Exported ${cardCount} weak Anki ${cardCount === 1 ? 'card' : 'cards'} (misses, near-misses & slow solves) \u2014 File \u2192 Import in Anki.`);
   };
 
   const dueSummaries = useMemo(
@@ -289,7 +289,7 @@ export function WeaknessesView({
                       Slowest patterns
                     </h2>
                     <span className="muted" style={{ fontSize: '0.75rem' }}>
-                      Personal Par = your 25th-percentile clean solve speed {'\u00b7'} Stalls = {'>'}1.8{'\u00d7'} your median
+                      Personal Par = your 25th-percentile clean solve speed {'\u00b7'} Near-misses = paused, backspaced, or retried before answering right
                     </span>
                   </div>
                   <div className="toolbar-inline" style={{ gap: '8px' }}>
@@ -382,6 +382,9 @@ export function WeaknessesView({
                         </th>
                         <th className="num">Time lost / 2m</th>
                         <th className="num">Mistakes</th>
+                        <th className="num" title="Correct solves where you paused, stalled, backspaced, or retried">
+                          Near-misses
+                        </th>
                         {advancedOpen && <th className="num">Retention</th>}
                         {advancedOpen && <th>Drill share</th>}
                         <th style={{ textAlign: 'right' }}>Action</th>
@@ -429,6 +432,9 @@ export function WeaknessesView({
                           </td>
                           <td className={`num ${row.mistakeRate >= 0.18 ? 'bad-text' : 'muted'}`}>
                             {Math.round(row.mistakeRate * 100)}%
+                          </td>
+                          <td className={`num ${row.hesitationRate >= 0.25 ? 'warn-text' : 'muted'}`}>
+                            {Math.round(row.hesitationRate * 100)}%
                           </td>
                           {advancedOpen && (
                             <td

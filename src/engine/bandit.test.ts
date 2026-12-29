@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildMultiplicationHeatmap,
+  classifyHesitation,
+  classifySessionHesitations,
   computeFatigueSplits,
   computePatternParMs,
   computeRobustStats,
+  computeThinkBaselineMs,
+  countHesitationBreakdown,
   fitShiftedLogNormal,
 } from './analytics';
 import { BANDIT_WINDOW_SIZE, buildPatternSummaries, computeBanditArms, selectBanditArm } from './bandit';
@@ -207,5 +211,103 @@ describe('analytics and non-stationary bandit', () => {
     const summaries = buildPatternSummaries(attempts, 'ucb1', 2, ['mul:x6', 'mul:x7'], undefined, now);
     expect(summaries[0]!.tag).toBe('mul:x7');
     expect(summaries[0]!.retentionDue).toBe(true);
+  });
+
+  it('computes tier-isolated think baselines and classifies near-miss hesitations accurately', () => {
+    const base = [1000, 1000, 1000, 1000, 1000].map((ms, i) => ({
+      ...makeAttempt(i, 'mul:x6', ms, 1000 + i * 100, false),
+      thinkMs: 800,
+      typeMs: 200,
+    }));
+
+    expect(computeThinkBaselineMs(base.slice(0, 4), { primaryTag: 'mul:x6', op: 'mul' })).toBeNull();
+    expect(computeThinkBaselineMs(base, { primaryTag: 'mul:x6', op: 'mul' })).toBe(800);
+    expect(computeThinkBaselineMs(base, { primaryTag: 'mul:x7', op: 'mul' })).toBe(800);
+    // Quant tier must not inherit Classic think baseline
+    expect(computeThinkBaselineMs(base, { primaryTag: 'quant:missing_op', op: 'mul' })).toBeNull();
+
+    const cleanFast = makeAttempt(10, 'mul:x6', 1000, 5000, false);
+    expect(classifyHesitation({ ...cleanFast, thinkMs: 800, typeMs: 200 }, 800).isHesitation).toBe(false);
+
+    // Sub-floor thinkMs (1100ms < 1200ms) does not false-positive
+    expect(classifyHesitation({ ...cleanFast, thinkMs: 1100, typeMs: 100 }, 500).isHesitation).toBe(false);
+
+    // Minimum excess guard (1500 - 1150 = 350ms < 400ms) does not false-positive
+    expect(classifyHesitation({ ...cleanFast, thinkMs: 1500, typeMs: 100 }, 1150).isHesitation).toBe(false);
+
+    // Slow start (> 1.6x, >= 1200ms, >= 400ms excess)
+    const slowStart = { ...makeAttempt(11, 'mul:x6', 2000, 5100, false), thinkMs: 1700, typeMs: 300, stalled: false };
+    const slowInfo = classifyHesitation(slowStart, 800);
+    expect(slowInfo.isHesitation).toBe(true);
+    expect(slowInfo.primaryReason).toBe('slow_start');
+    expect(slowInfo.label).toBe('Slow start');
+
+    // Wrong try takes priority over slow_start and backspaced
+    const retried = { ...makeAttempt(12, 'mul:x6', 2100, 5200, true), thinkMs: 1700, typeMs: 400, backspaceCount: 2, stalled: false };
+    const retriedInfo = classifyHesitation(retried, 800);
+    expect(retriedInfo.primaryReason).toBe('wrong_try');
+    expect(retriedInfo.reasons).toContain('slow_start');
+    expect(retriedInfo.reasons).not.toContain('backspaced');
+
+    // Backspaced without wrong prefix
+    const backspaced = { ...makeAttempt(13, 'mul:x6', 1100, 5300, false), thinkMs: 700, typeMs: 400, backspaceCount: 1, stalled: false };
+    expect(classifyHesitation(backspaced, 800).primaryReason).toBe('backspaced');
+
+    // Stalled without other reasons
+    const stalledOnly = { ...makeAttempt(14, 'mul:x6', 4200, 5400, false), thinkMs: 1000, typeMs: 3200, stalled: true };
+    expect(classifyHesitation(stalledOnly, 800).primaryReason).toBe('stalled');
+
+    // Misses and timeouts are never classified as near-misses
+    const missed = { ...retried, id: 'm1', correct: false };
+    const timedOut = { ...slowStart, id: 't1', correct: false, timedOut: true };
+    expect(classifyHesitation(missed, 800).isHesitation).toBe(false);
+    expect(classifyHesitation(timedOut, 800).isHesitation).toBe(false);
+
+    const sessionList = [cleanFast, slowStart, retried, backspaced, stalledOnly, missed, timedOut];
+    const map = classifySessionHesitations(sessionList, base);
+    const breakdown = countHesitationBreakdown(sessionList, map);
+    expect(breakdown.total).toBe(4);
+    expect(breakdown.pauseCount).toBe(2); // slowStart + stalledOnly
+    expect(breakdown.editCount).toBe(2); // retried + backspaced
+    expect(breakdown.pauseCount + breakdown.editCount).toBe(breakdown.total);
+  });
+
+  it('weights hesitant-only arms higher than equally fast clean arms without double-counting mistakes', () => {
+    const attempts: AttemptRecord[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      attempts.push({
+        ...makeAttempt(i, 'mul:x4', 1500, 1000 + i, false),
+        thinkMs: 900,
+        typeMs: 600,
+        backspaceCount: 0,
+        stalled: false,
+      });
+      attempts.push({
+        ...makeAttempt(i, 'mul:x5', 1500, 1000 + i, false),
+        thinkMs: 900,
+        typeMs: 600,
+        backspaceCount: 1, // hesitation-only near-miss
+        stalled: false,
+      });
+    }
+
+    const arms = computeBanditArms(attempts, ['mul:x4', 'mul:x5'], 2);
+    const clean = arms.find((a) => a.tag === 'mul:x4')!;
+    const hesitant = arms.find((a) => a.tag === 'mul:x5')!;
+    expect(clean.hesitationRate).toBe(0);
+    expect(hesitant.hesitationRate).toBe(1);
+    expect(hesitant.meanReward).toBeGreaterThan(clean.meanReward);
+    expect(hesitant.ucbScore).toBeGreaterThan(clean.ucbScore);
+
+    // Mistake + hesitation does not stack hesitation penalty on top of mistake penalty
+    const mistakePlusHes = Array.from({ length: 10 }, (_, i) => ({
+      ...makeAttempt(i, 'mul:x9', 1500, 1000 + i, true),
+      thinkMs: 1400,
+      typeMs: 100,
+      stalled: false,
+    }));
+    const errArm = computeBanditArms([...attempts, ...mistakePlusHes], ['mul:x9'], 2)[0]!;
+    // Expected meanReward = excess (0) + errPen (1.2), no extra +0.35
+    expect(errArm.meanReward).toBeCloseTo(1.2, 2);
   });
 });

@@ -1,9 +1,10 @@
-import { computePatternParMs, median } from './analytics';
+import { classifySessionHesitations, computePatternParMs, median } from './analytics';
 import { PATTERN_LABELS } from './classifier';
 import {
   DEFAULT_CLASSIC_BOUNDS,
   type AttemptRecord,
   type ClassicBounds,
+  type HesitationInfo,
   type PatternSummary,
   type PatternTag,
   type SessionRecord,
@@ -96,6 +97,7 @@ export interface SessionDiagnosis {
   readonly summary: string;
   readonly weakestTag: PatternTag | null;
   readonly weakestLabel: string | null;
+  readonly nearMissCount: number;
 }
 
 export interface ReadinessOverview {
@@ -116,6 +118,28 @@ export function formatDeltaSpeed(deltaMs: number): string {
   if (deltaMs === 0) return '0.00s';
   const sign = deltaMs > 0 ? '+' : '\u2212';
   return `${sign}${(Math.abs(deltaMs) / 1000).toFixed(2)}s`;
+}
+
+/** Human-readable explanation of why a correct solve was flagged as a near-miss. */
+export function formatHesitationDetail(
+  info: HesitationInfo,
+  attempt: AttemptRecord,
+): string | null {
+  if (!info.isHesitation || !info.primaryReason) return null;
+  if (info.primaryReason === 'wrong_try') {
+    const base = `Retried (${attempt.wrongAttempts.join(', ')}) before solving`;
+    if (info.reasons.includes('slow_start') && info.thinkBaselineMs !== null) {
+      return `${base} \u00b7 ${formatSpeed(attempt.thinkMs)} think vs ${formatSpeed(info.thinkBaselineMs)} typical`;
+    }
+    return base;
+  }
+  if (info.primaryReason === 'slow_start' && info.thinkBaselineMs !== null) {
+    return `Slow start (${formatSpeed(attempt.thinkMs)} think vs ${formatSpeed(info.thinkBaselineMs)} typical)`;
+  }
+  if (info.primaryReason === 'backspaced') {
+    return `Backspaced ${attempt.backspaceCount}\u00d7 before solving`;
+  }
+  return `Stalled (${formatSpeed(attempt.totalMs)} total)`;
 }
 
 export const CATEGORY_BENCHMARKS: Record<BenchmarkCategory, CategoryBenchmark> = {
@@ -550,6 +574,7 @@ export function buildSessionDiagnosis(
       summary: 'Complete a few problems to generate a session breakdown.',
       weakestTag: null,
       weakestLabel: null,
+      nearMissCount: 0,
     };
   }
 
@@ -559,16 +584,23 @@ export function buildSessionDiagnosis(
         'No solved questions recorded in this run. Try a shorter warm-up or Deliberate mode to build rhythm.',
       weakestTag: null,
       weakestLabel: null,
+      nearMissCount: 0,
     };
   }
 
   const parPool =
     historicalAttempts && historicalAttempts.length >= 5 ? historicalAttempts : attempts;
+  const hesitations = classifySessionHesitations(attempts, historicalAttempts);
+  const nearMisses = attempts.filter((a) => hesitations.get(a.id)?.isHesitation);
   const excessByTag = new Map<PatternTag, { excessMs: number; count: number; totalMs: number }>();
 
+  let recoverableMs = 0;
   for (const a of attempts) {
     const par = computePatternParMs(parPool, a.primaryTag) ?? (session.medianTotalMs > 0 ? session.medianTotalMs : null);
     const excess = par !== null ? Math.max(0, a.totalMs - par) : 0;
+    if (hesitations.get(a.id)?.isHesitation) {
+      recoverableMs += excess;
+    }
     const prev = excessByTag.get(a.primaryTag) ?? { excessMs: 0, count: 0, totalMs: 0 };
     excessByTag.set(a.primaryTag, {
       excessMs: prev.excessMs + excess,
@@ -604,6 +636,27 @@ export function buildSessionDiagnosis(
     parts.push(`Slowest category was ${weakestLabel} (${formatSpeed(Math.round(weakestAvgMs))} avg).`);
   }
 
+  if (nearMisses.length >= 2 || (nearMisses.length >= 1 && attempts.length <= 10)) {
+    const estPts =
+      session.medianTotalMs > 0 && recoverableMs >= 1500
+        ? Math.floor(recoverableMs / session.medianTotalMs)
+        : 0;
+    const noun = nearMisses.length === 1 ? 'near-miss' : 'near-misses';
+    if (estPts >= 1) {
+      parts.push(
+        `${nearMisses.length} ${noun} (hesitated, still right) cost +${(recoverableMs / 1000).toFixed(1)}s (~${estPts} ${estPts === 1 ? 'pt' : 'pts'} recoverable).`,
+      );
+    } else if (recoverableMs >= 500) {
+      parts.push(
+        `${nearMisses.length} ${noun} (hesitated, still right) cost +${(recoverableMs / 1000).toFixed(1)}s.`,
+      );
+    } else {
+      parts.push(
+        `${nearMisses.length} ${noun} (hesitated, still right) worth tightening under clock pressure.`,
+      );
+    }
+  }
+
   const splitDenom = session.medianThinkMs + session.medianTypeMs;
   if (session.correctCount > 0 && splitDenom > 0) {
     const thinkPct = Math.round((session.medianThinkMs / splitDenom) * 100);
@@ -628,6 +681,7 @@ export function buildSessionDiagnosis(
     summary: parts.join(' '),
     weakestTag,
     weakestLabel,
+    nearMissCount: nearMisses.length,
   };
 }
 
@@ -727,6 +781,17 @@ export function computeReadinessOverview(
     takeaways.push(
       `${highestErr.label} has a ${Math.round(highestErr.mistakeRate * 100)}% mistake/correction rate — high cost under −1 scoring tests like 80-in-8.`,
     );
+  }
+
+  if (takeaways.length < 3) {
+    const highestHes = [...topWeaknesses]
+      .filter((w) => w.count >= 5 && w.hesitationRate >= 0.25)
+      .sort((a, b) => b.hesitationRate - a.hesitationRate)[0];
+    if (highestHes) {
+      takeaways.push(
+        `${highestHes.label} triggers near-misses ${Math.round(highestHes.hesitationRate * 100)}% of the time — drilling it converts hesitations into instant points.`,
+      );
+    }
   }
 
   return {

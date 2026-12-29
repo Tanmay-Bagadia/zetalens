@@ -1577,3 +1577,21 @@ a:focus-visible {
   border-radius: 2px;
   border: 1px solid var(--hairline-strong);
 }
+
+.ledger-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.row--near-miss td:first-child {
+  box-shadow: inset 2px 0 0 var(--warn);
+}
+
+.hesitation-reason {
+  font-weight: 400;
+  font-size: 0.6875rem;
+}

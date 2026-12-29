@@ -1,4 +1,9 @@
-import { computePatternParMs, median } from './analytics';
+import {
+  classifyHesitation,
+  computePatternParMs,
+  computeThinkBaselineMs,
+  median,
+} from './analytics';
 import {
   DEFAULT_BANDIT_ARMS,
   PATTERN_LABELS,
@@ -6,6 +11,7 @@ import {
 } from './classifier';
 import {
   BANDIT_WINDOW_SIZE,
+  HESITATION_PENALTY_SEC,
   MISTAKE_PENALTY_SEC,
   RETENTION_BASE_HALF_LIFE_DAYS,
   RETENTION_BOOST_WEIGHT,
@@ -32,6 +38,7 @@ export interface ArmStats {
   readonly parMs: number | null;
   readonly mistakeRate: number;
   readonly stallRate: number;
+  readonly hesitationRate: number;
   readonly expectedFreqPer120s: number;
   readonly secondsLostPer120s: number;
   readonly meanReward: number;
@@ -86,6 +93,10 @@ export function computeBanditArms(
     totalWindowPulls += windowAttempts.length;
 
     const parMs = allForTag.length > 0 ? computePatternParMs(attempts, tag) : null;
+    const thinkBaselineMs =
+      allForTag.length > 0
+        ? computeThinkBaselineMs(attempts, { primaryTag: tag, op: getPatternOp(tag) })
+        : null;
     const solved = windowAttempts.filter((a) => a.correct && !a.timedOut);
     const medMs = solved.length > 0 ? Math.round(median(solved.map((a) => a.totalMs))) : 0;
     const mistakeCount = windowAttempts.filter(
@@ -95,6 +106,9 @@ export function computeBanditArms(
     const mistakeRate = windowAttempts.length > 0 ? mistakeCount / windowAttempts.length : 0;
     const stallRate = windowAttempts.length > 0 ? stallCount / windowAttempts.length : 0;
 
+    let hesitationCount = 0;
+    let hesitationOnlyCount = 0;
+
     // Strictly empirical frequency normalized per 120s game
     const expectedFreqPer120s =
       allForTag.length > 0 ? Number((allForTag.length / effective120sGames).toFixed(2)) : 0;
@@ -103,14 +117,24 @@ export function computeBanditArms(
       parMs !== null && solved.length > 0 ? Math.max(0, (medMs - parMs) / 1000) : 0;
     const secondsLostPer120s = Number((expectedFreqPer120s * excessSecPerQ).toFixed(2));
 
-    // Per-attempt reward: excess seconds above personal par + mistake/stall penalty
+    // Per-attempt reward: excess seconds above personal par + mistake/stall/hesitation penalty
     const rewards = windowAttempts.map((a) => {
+      const h = classifyHesitation(a, thinkBaselineMs);
+      if (h.isHesitation) hesitationCount += 1;
       const excess = parMs !== null ? Math.max(0, (a.totalMs - parMs) / 1000) : 0;
       const errPen =
         !a.correct || a.timedOut || a.wrongAttempts.length > 0 ? MISTAKE_PENALTY_SEC : 0;
       const stallPen = a.stalled ? STALL_PENALTY_SEC : 0;
-      return excess + errPen + stallPen;
+      const hesOnly = errPen === 0 && stallPen === 0 && h.isHesitation;
+      if (hesOnly) hesitationOnlyCount += 1;
+      const hesPen = hesOnly ? HESITATION_PENALTY_SEC : 0;
+      return excess + errPen + stallPen + hesPen;
     });
+
+    const hesitationRate =
+      windowAttempts.length > 0 ? hesitationCount / windowAttempts.length : 0;
+    const hesitationOnlyRate =
+      windowAttempts.length > 0 ? hesitationOnlyCount / windowAttempts.length : 0;
 
     // Zero biased cold-start prior: textbook UCB1/Thompson exploration handles unpulled arms
     const meanReward =
@@ -130,7 +154,10 @@ export function computeBanditArms(
     if (windowAttempts.length > 0) {
       lastPracticedAt = windowAttempts[0]!.timestamp;
       const rawDays = Math.max(0, (refNowMs - lastPracticedAt) / MS_PER_DAY);
-      const cleanliness = Math.max(0, 1 - mistakeRate * 2 - stallRate);
+      const cleanliness = Math.max(
+        0,
+        1 - mistakeRate * 2 - stallRate - hesitationOnlyRate * 0.5,
+      );
       const exposure = Math.min(1, windowAttempts.length / BANDIT_WINDOW_SIZE);
       const stabilityDays =
         RETENTION_BASE_HALF_LIFE_DAYS +
@@ -150,6 +177,7 @@ export function computeBanditArms(
       parMs,
       mistakeRate,
       stallRate,
+      hesitationRate,
       expectedFreqPer120s,
       secondsLostPer120s,
       meanReward,
@@ -243,6 +271,7 @@ export function buildPatternSummaries(
         parMs: s.parMs,
         mistakeRate: s.mistakeRate,
         stallRate: s.stallRate,
+        hesitationRate: s.hesitationRate,
         expectedFreqPer120s: s.expectedFreqPer120s,
         secondsLostPer120s: s.secondsLostPer120s,
         banditScore: Number(score.toFixed(3)),

@@ -1,8 +1,15 @@
-import { computePatternParMs } from '../engine/analytics';
+import { classifySessionHesitations, computePatternParMs } from '../engine/analytics';
 import { PATTERN_LABELS } from '../engine/classifier';
 import { getMethodsForQuestion } from '../engine/methods/registry';
 import { deserializeRational, formatCanonical, formatDisplay } from '../engine/rational';
-import type { AttemptRecord, GameMode, PreferencesMap, Question, SessionRecord } from '../engine/types';
+import type {
+  AttemptRecord,
+  GameMode,
+  HesitationInfo,
+  PreferencesMap,
+  Question,
+  SessionRecord,
+} from '../engine/types';
 
 export interface BackupPayloadV1 {
   schemaVersion: 1;
@@ -77,9 +84,12 @@ export function formatModeLabel(mode: GameMode): string {
 export function buildSessionMarkdown(
   session: SessionRecord,
   attempts: readonly AttemptRecord[],
+  historicalAttempts?: readonly AttemptRecord[],
 ): string {
   const dateStr = new Date(session.startedAt).toISOString().slice(0, 16).replace('T', ' ');
   const is80 = session.config.mode === 'quant_80_in_8';
+  const hesitations = classifySessionHesitations(attempts, historicalAttempts);
+  const nearMissCount = attempts.filter((a) => hesitations.get(a.id)?.isHesitation).length;
   const lines: string[] = [
     `# ZetaLens Session Report`,
     ``,
@@ -89,6 +99,7 @@ export function buildSessionMarkdown(
     `- **Median / Mean latency:** ${session.medianTotalMs} ms / ${session.meanTotalMs} ms`,
     `- **Think / Type split (median):** ${session.medianThinkMs} ms / ${session.medianTypeMs} ms`,
     `- **Stalls:** ${session.stallCount}`,
+    `- **Near-misses (hesitated, still right):** ${nearMissCount}`,
     ``,
     `## 30s Pace Splits`,
     ``,
@@ -112,7 +123,16 @@ export function buildSessionMarkdown(
 
   for (const a of attempts) {
     const ans = formatCanonical(deserializeRational(a.answer), a.kind === 'fraction_op');
-    const status = a.timedOut ? 'Timeout' : !a.correct ? 'Wrong' : a.stalled ? 'Stall' : 'OK';
+    const h = hesitations.get(a.id);
+    const status = a.timedOut
+      ? 'Timeout'
+      : !a.correct
+        ? 'Wrong'
+        : h?.isHesitation
+          ? `Near-miss (${h.label})`
+          : a.stalled
+            ? 'Stall'
+            : 'OK';
     const wrongStr = a.wrongAttempts.length > 0 ? a.wrongAttempts.join(', ') : '—';
     lines.push(
       `| ${a.index + 1} | ${a.display} | ${ans} | ${a.totalMs} | ${a.thinkMs} | ${a.typeMs} | ${wrongStr} | ${status} |`,
@@ -146,21 +166,31 @@ function sanitizeTsvCell(cell: string): string {
   return cell.replace(/[\t\r\n]+/g, ' ').trim();
 }
 
-function attemptWeaknessScore(a: AttemptRecord, parMs: number | null): number {
+function attemptWeaknessScore(
+  a: AttemptRecord,
+  parMs: number | null,
+  hesitation?: HesitationInfo,
+): number {
   let score = 0;
   if (!a.correct || a.timedOut) score += 10_000;
   if (a.wrongAttempts.length > 0) score += 4_000;
   if (a.stalled) score += 2_500;
+  if (hesitation?.isHesitation && a.wrongAttempts.length === 0 && !a.stalled) score += 1_800;
   score += parMs !== null ? Math.max(0, a.totalMs - parMs) : a.totalMs;
   return score;
 }
 
-export function isWeakAttempt(a: AttemptRecord, parMs: number | null): boolean {
+export function isWeakAttempt(
+  a: AttemptRecord,
+  parMs: number | null,
+  hesitation?: HesitationInfo,
+): boolean {
   return (
     !a.correct ||
     a.timedOut ||
     a.stalled ||
     a.wrongAttempts.length > 0 ||
+    Boolean(hesitation?.isHesitation) ||
     (parMs !== null && a.totalMs > parMs)
   );
 }
@@ -186,13 +216,15 @@ export function buildAnkiTsv(
     }
     return parCache.get(tag) ?? null;
   };
+  const hesitations = classifySessionHesitations(attempts);
 
   // Filter to actual weaknesses and deduplicate by canonicalKey, keeping the worst attempt
   const byKey = new Map<string, { attempt: AttemptRecord; score: number }>();
   for (const a of attempts) {
     const parMs = getPar(a.primaryTag);
-    if (!isWeakAttempt(a, parMs)) continue;
-    const score = attemptWeaknessScore(a, parMs);
+    const hesitation = hesitations.get(a.id);
+    if (!isWeakAttempt(a, parMs, hesitation)) continue;
+    const score = attemptWeaknessScore(a, parMs, hesitation);
     const prev = byKey.get(a.canonicalKey);
     if (!prev || score > prev.score) {
       byKey.set(a.canonicalKey, { attempt: a, score });

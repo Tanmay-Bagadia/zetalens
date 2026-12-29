@@ -34,6 +34,7 @@ interface HistoryViewProps {
   ) => Promise<void>;
   onToggleStar: (patternKey: string, methodId: string) => void;
   onDrillPattern: (tag: PatternTag) => void;
+  onReplayNearMisses?: (nearMissAttempts: readonly AttemptRecord[]) => void;
 }
 
 function sessionPaceQpm(s: SessionRecord): number {
@@ -49,6 +50,7 @@ export function HistoryView({
   onImport,
   onToggleStar,
   onDrillPattern,
+  onReplayNearMisses,
 }: HistoryViewProps) {
   const [modeFilter, setModeFilter] = useState<'all' | GameMode>('all');
   const [series, setSeries] = useState<'primary' | 'speed'>('primary');
@@ -121,6 +123,7 @@ export function HistoryView({
           historicalAttempts={attempts}
           starredMethods={preferences.starredMethods}
           onToggleStar={onToggleStar}
+          onReplayNearMisses={onReplayNearMisses}
           onDrillPattern={onDrillPattern}
           onBack={() => setViewingId(null)}
         />

@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
+import { formatHesitationDetail } from '../engine/benchmarks';
 import { getMethodsForQuestion } from '../engine/methods/registry';
 import { deserializeRational, formatDisplay } from '../engine/rational';
-import type { AttemptRecord, PatternTag, Question } from '../engine/types';
+import type { AttemptRecord, HesitationInfo, PatternTag, Question } from '../engine/types';
 import { CloseIcon, StarIcon } from './Icons';
 
 interface MethodsDrawerProps {
   attempt: AttemptRecord | null;
+  hesitation?: HesitationInfo | null;
   starredMethods: Record<string, string>;
   onToggleStar: (patternKey: string, methodId: string) => void;
   onClose: () => void;
@@ -34,6 +36,7 @@ function attemptToQuestion(a: AttemptRecord): Question {
 
 export function MethodsDrawer({
   attempt,
+  hesitation,
   starredMethods,
   onToggleStar,
   onClose,
@@ -154,6 +157,11 @@ export function MethodsDrawer({
                 <div className="mono muted" style={{ fontSize: '0.75rem', marginTop: '4px' }}>
                   {attempt.totalMs}ms total ({attempt.thinkMs}ms think, {attempt.typeMs}ms type)
                 </div>
+                {hesitation?.isHesitation && (
+                  <div className="mono warn-text" style={{ fontSize: '0.75rem', marginTop: '4px' }}>
+                    Near-miss {'\u00b7'} {formatHesitationDetail(hesitation, attempt)}
+                  </div>
+                )}
                 {attempt.wrongAttempts.length > 0 && (
                   <div className="mono bad-text" style={{ fontSize: '0.75rem', marginTop: '4px' }}>
                     Wrong tries: {attempt.wrongAttempts.join(', ')}

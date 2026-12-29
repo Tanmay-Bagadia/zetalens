@@ -34,6 +34,7 @@ interface PlayViewProps {
   onAbort: () => void;
   onMarkHintUsed: () => void;
   onReplaySlowest: () => void;
+  onReplayNearMisses?: (nearMissAttempts: readonly AttemptRecord[]) => void;
   onDrillPattern: (tag: PatternTag) => void;
   onSaveBounds: (bounds: ClassicBounds) => void;
   onSaveDuration: (sec: number) => void;
@@ -66,6 +67,7 @@ export function PlayView({
   onAbort,
   onMarkHintUsed,
   onReplaySlowest,
+  onReplayNearMisses,
   onDrillPattern,
   onSaveBounds,
   onSaveDuration,
@@ -300,6 +302,7 @@ export function PlayView({
         onPlayAgain={() => onStart()}
         onChangeMode={() => onReset()}
         onReplaySlowest={onReplaySlowest}
+        onReplayNearMisses={onReplayNearMisses}
         onDrillPattern={onDrillPattern}
       />
     );

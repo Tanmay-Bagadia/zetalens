@@ -2,6 +2,9 @@ import { PATTERN_LABELS, getPatternOp, isQuantPattern } from './classifier';
 import {
   FATIGUE_BUCKET_SEC,
   FATIGUE_SLIVER_MS,
+  HESITATION_MIN_THINK_EXCESS_MS,
+  HESITATION_MIN_THINK_MS,
+  HESITATION_THINK_MULTIPLIER,
   MIN_PAR_FLOOR_MS,
   MIN_SAMPLES_FOR_STATS,
   PAR_LOOKBACK,
@@ -12,6 +15,8 @@ import { deserializeRational, toSafeInt } from './rational';
 import type {
   AttemptRecord,
   FatigueBucket,
+  HesitationInfo,
+  HesitationReason,
   Operation,
   PatternTag,
   SessionRecord,
@@ -219,6 +224,149 @@ export function computeStallBaselineMs(
   }
 
   return null;
+}
+
+export const HESITATION_REASON_LABELS: Record<HesitationReason, string> = {
+  wrong_try: 'Retried',
+  slow_start: 'Slow start',
+  backspaced: 'Backspaced',
+  stalled: 'Stalled',
+};
+
+/**
+ * Pattern/tier-scoped median thinkMs baseline for hesitation ("slow start") detection
+ * so Classic speeds never falsely flag Quant, 2x2, or Missing-operand solves.
+ */
+export function computeThinkBaselineMs(
+  attempts: readonly AttemptRecord[],
+  attempt: Pick<AttemptRecord, 'primaryTag' | 'op'>,
+): number | null {
+  const solvedAll = attempts
+    .filter((a) => a.correct && !a.timedOut && a.thinkMs > 0)
+    .sort((a, b) => b.timestamp - a.timestamp);
+
+  const byTag = solvedAll.filter((a) => a.primaryTag === attempt.primaryTag).slice(0, PAR_LOOKBACK);
+  if (byTag.length >= MIN_SAMPLES_FOR_STATS) {
+    return Math.round(median(byTag.map((a) => a.thinkMs)));
+  }
+
+  const isQuant = isQuantPattern(attempt.primaryTag);
+  const sameTier = solvedAll.filter((a) => isQuantPattern(a.primaryTag) === isQuant);
+
+  const sameTierOp = sameTier.filter((a) => a.op === attempt.op).slice(0, PAR_LOOKBACK);
+  if (sameTierOp.length >= MIN_SAMPLES_FOR_STATS) {
+    return Math.round(median(sameTierOp.map((a) => a.thinkMs)));
+  }
+
+  const tierSlice = sameTier.slice(0, PAR_LOOKBACK);
+  if (tierSlice.length >= MIN_SAMPLES_FOR_STATS) {
+    return Math.round(median(tierSlice.map((a) => a.thinkMs)));
+  }
+
+  return null;
+}
+
+/**
+ * Classifies a correct, non-timed-out solve where the user hesitated, paused, or self-edited.
+ * Derived purely from existing AttemptRecord fields (zero schema migration required).
+ */
+export function classifyHesitation(
+  attempt: AttemptRecord,
+  thinkBaselineMs: number | null,
+): HesitationInfo {
+  if (!attempt.correct || attempt.timedOut) {
+    return {
+      isHesitation: false,
+      reasons: [],
+      primaryReason: null,
+      label: null,
+      thinkBaselineMs,
+    };
+  }
+
+  const reasons: HesitationReason[] = [];
+  if (attempt.wrongAttempts.length > 0) {
+    reasons.push('wrong_try');
+  }
+  if (
+    thinkBaselineMs !== null &&
+    attempt.thinkMs >= HESITATION_MIN_THINK_MS &&
+    attempt.thinkMs - thinkBaselineMs >= HESITATION_MIN_THINK_EXCESS_MS &&
+    attempt.thinkMs > thinkBaselineMs * HESITATION_THINK_MULTIPLIER
+  ) {
+    reasons.push('slow_start');
+  }
+  if (attempt.backspaceCount > 0 && attempt.wrongAttempts.length === 0) {
+    reasons.push('backspaced');
+  }
+  if (attempt.stalled) {
+    reasons.push('stalled');
+  }
+
+  const primaryReason = reasons[0] ?? null;
+  return {
+    isHesitation: reasons.length > 0,
+    reasons,
+    primaryReason,
+    label: primaryReason ? HESITATION_REASON_LABELS[primaryReason] : null,
+    thinkBaselineMs,
+  };
+}
+
+export function classifySessionHesitations(
+  attempts: readonly AttemptRecord[],
+  historicalAttempts?: readonly AttemptRecord[],
+): Map<string, HesitationInfo> {
+  const pool: AttemptRecord[] = [];
+  if (historicalAttempts && historicalAttempts.length > 0) {
+    const existingIds = new Set<string>();
+    for (const a of historicalAttempts) {
+      existingIds.add(a.id);
+      pool.push(a);
+    }
+    for (const a of attempts) {
+      if (!existingIds.has(a.id)) {
+        pool.push(a);
+      }
+    }
+  } else {
+    pool.push(...attempts);
+  }
+
+  const baselineCache = new Map<string, number | null>();
+  const out = new Map<string, HesitationInfo>();
+
+  for (const a of attempts) {
+    const key = `${a.primaryTag}|${a.op}`;
+    let baseline = baselineCache.get(key);
+    if (baseline === undefined) {
+      baseline = computeThinkBaselineMs(pool, a);
+      baselineCache.set(key, baseline);
+    }
+    out.set(a.id, classifyHesitation(a, baseline));
+  }
+
+  return out;
+}
+
+export function countHesitationBreakdown(
+  attempts: readonly AttemptRecord[],
+  hesitations: ReadonlyMap<string, HesitationInfo>,
+): { total: number; pauseCount: number; editCount: number } {
+  let pauseCount = 0;
+  let editCount = 0;
+
+  for (const a of attempts) {
+    const h = hesitations.get(a.id);
+    if (!h || !h.isHesitation || !h.primaryReason) continue;
+    if (h.primaryReason === 'wrong_try' || h.primaryReason === 'backspaced') {
+      editCount += 1;
+    } else {
+      pauseCount += 1;
+    }
+  }
+
+  return { total: pauseCount + editCount, pauseCount, editCount };
 }
 
 export function computeFatigueSplits(

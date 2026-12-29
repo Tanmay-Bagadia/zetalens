@@ -7,10 +7,16 @@ import {
   evaluateCompanyStatus,
   evaluateSessionBenchmark,
   formatDeltaSpeed,
+  formatHesitationDetail,
   formatSpeed,
 } from './benchmarks';
 import { fromInt, serializeRational } from './rational';
-import { DEFAULT_CLASSIC_BOUNDS, type AttemptRecord, type SessionRecord } from './types';
+import {
+  DEFAULT_CLASSIC_BOUNDS,
+  type AttemptRecord,
+  type PatternSummary,
+  type SessionRecord,
+} from './types';
 
 function makeSession(overrides: Partial<SessionRecord> & { mode?: SessionRecord['config']['mode']; durationMs?: number | null }): SessionRecord {
   const mode = overrides.mode ?? overrides.config?.mode ?? 'classic';
@@ -244,5 +250,94 @@ describe('benchmarks and plain-English diagnostics', () => {
     expect(diag.weakestTag).toBe('mul:x8');
     expect(diag.summary).toContain('Multiplication ×8');
     expect(diag.summary).toContain('faded');
+  });
+
+  it('formats hesitation details, adds near-miss diagnosis callouts, and surfaces readiness takeaways', () => {
+    const baseAttempt: AttemptRecord = {
+      id: 'h1',
+      sessionId: 's1',
+      index: 0,
+      timestamp: 1000,
+      mode: 'classic',
+      op: 'mul',
+      kind: 'standard',
+      display: '7 × 68',
+      canonicalKey: 'mul|standard|7/1|68/1|476/1',
+      left: serializeRational(fromInt(7)),
+      right: serializeRational(fromInt(68)),
+      eqResult: serializeRational(fromInt(476)),
+      answer: serializeRational(fromInt(476)),
+      integerOnly: true,
+      acceptedForms: ['476'],
+      patternTags: ['mul:x7'],
+      primaryTag: 'mul:x7',
+      elapsedInSessionMs: 0,
+      totalMs: 3200,
+      thinkMs: 2400,
+      typeMs: 800,
+      wrongAttempts: ['466'],
+      correct: true,
+      timedOut: false,
+      stalled: false,
+      hintUsed: false,
+      backspaceCount: 2,
+    };
+
+    expect(
+      formatHesitationDetail(
+        {
+          isHesitation: true,
+          reasons: ['wrong_try', 'slow_start'],
+          primaryReason: 'wrong_try',
+          label: 'Retried',
+          thinkBaselineMs: 1000,
+        },
+        baseAttempt,
+      ),
+    ).toBe('Retried (466) before solving · 2.40s think vs 1.00s typical');
+
+    expect(
+      formatHesitationDetail(
+        {
+          isHesitation: true,
+          reasons: ['backspaced'],
+          primaryReason: 'backspaced',
+          label: 'Backspaced',
+          thinkBaselineMs: 1000,
+        },
+        { ...baseAttempt, wrongAttempts: [], backspaceCount: 1 },
+      ),
+    ).toBe('Backspaced 1× before solving');
+
+    const session = makeSession({ mode: 'classic', medianTotalMs: 1500, correctCount: 2 });
+    const diag = buildSessionDiagnosis(session, [
+      baseAttempt,
+      { ...baseAttempt, id: 'h2', index: 1, wrongAttempts: [], totalMs: 2900, thinkMs: 2500, backspaceCount: 1 },
+    ]);
+    expect(diag.nearMissCount).toBe(2);
+    expect(diag.summary).toContain('2 near-misses');
+
+    const weakPattern: PatternSummary = {
+      tag: 'mul:x7',
+      label: 'Multiplication ×7',
+      op: 'mul',
+      count: 10,
+      windowCount: 10,
+      medianMs: 1600,
+      parMs: 1500,
+      mistakeRate: 0.05,
+      stallRate: 0,
+      hesitationRate: 0.4,
+      expectedFreqPer120s: 2,
+      secondsLostPer120s: 0.2,
+      banditScore: 1,
+      banditShare: 10,
+      lastPracticedAt: 1000,
+      daysSinceLast: 0,
+      retrievability: 1,
+      retentionDue: false,
+    };
+    const overview = computeReadinessOverview([session], [], [weakPattern]);
+    expect(overview.takeaways.some((t) => t.includes('near-misses 40%'))).toBe(true);
   });
 });

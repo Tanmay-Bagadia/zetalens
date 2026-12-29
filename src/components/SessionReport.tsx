@@ -1,5 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
+  classifySessionHesitations,
+  countHesitationBreakdown,
+} from '../engine/analytics';
+import {
   CATEGORY_BENCHMARKS,
   buildSessionDiagnosis,
   evaluateSessionBenchmark,
@@ -21,6 +25,7 @@ interface SessionReportProps {
   onPlayAgain?: () => void;
   onChangeMode?: () => void;
   onReplaySlowest?: () => void;
+  onReplayNearMisses?: (nearMissAttempts: readonly AttemptRecord[]) => void;
   onDrillPattern?: (tag: PatternTag) => void;
   onBack?: () => void;
 }
@@ -34,6 +39,7 @@ export function SessionReport({
   onPlayAgain,
   onChangeMode,
   onReplaySlowest,
+  onReplayNearMisses,
   onDrillPattern,
   onBack,
 }: SessionReportProps) {
@@ -49,10 +55,32 @@ export function SessionReport({
   const hasSplit = session.correctCount > 0 && rawSplitSum > 0;
   const thinkPct = hasSplit ? Math.round((session.medianThinkMs / rawSplitSum) * 100) : 0;
   const typePct = hasSplit ? 100 - thinkPct : 0;
-  const correctedCount = useMemo(
-    () => attempts.filter((a) => a.correct && a.wrongAttempts.length > 0).length,
-    [attempts],
+
+  const hesitations = useMemo(
+    () => classifySessionHesitations(attempts, historicalAttempts),
+    [attempts, historicalAttempts],
   );
+  const hesitationBreakdown = useMemo(
+    () => countHesitationBreakdown(attempts, hesitations),
+    [attempts, hesitations],
+  );
+  const nearMissSub = useMemo(() => {
+    if (hesitationBreakdown.total === 0) {
+      return session.correctCount > 0 ? 'Clean solves' : '\u2014';
+    }
+    const parts: string[] = [];
+    if (hesitationBreakdown.pauseCount > 0) {
+      parts.push(
+        `${hesitationBreakdown.pauseCount} ${hesitationBreakdown.pauseCount === 1 ? 'pause' : 'pauses'}`,
+      );
+    }
+    if (hesitationBreakdown.editCount > 0) {
+      parts.push(
+        `${hesitationBreakdown.editCount} ${hesitationBreakdown.editCount === 1 ? 'edit' : 'edits'}`,
+      );
+    }
+    return parts.join(' \u00b7 ');
+  }, [hesitationBreakdown, session.correctCount]);
 
   const benchmark = useMemo(() => evaluateSessionBenchmark(session), [session]);
   const benchmarkDef = benchmark ? CATEGORY_BENCHMARKS[benchmark.category] : null;
@@ -72,7 +100,7 @@ export function SessionReport({
   );
 
   const exportMd = () => {
-    const md = buildSessionMarkdown(session, attempts);
+    const md = buildSessionMarkdown(session, attempts, historicalAttempts);
     const stamp = new Date(session.startedAt).toISOString().slice(0, 10);
     triggerFileDownload(`zetalens-${session.config.mode}-${stamp}.md`, md, 'text/markdown;charset=utf-8');
   };
@@ -176,16 +204,17 @@ export function SessionReport({
         </div>
 
         <div className="summary-item">
-          <span className="summary-label">Stalls</span>
-          <span className={`summary-value ${session.stallCount > 0 ? 'warn-text' : ''}`}>
-            {session.stallCount}
+          <span
+            className="summary-label"
+            title="Correct solves where you paused, stalled, backspaced, or retried"
+          >
+            Near-misses
+          </span>
+          <span className={`summary-value ${hesitationBreakdown.total > 0 ? 'warn-text' : ''}`}>
+            {hesitationBreakdown.total}
           </span>
           <span className="summary-sub">
-            {is80
-              ? correctedCount > 0
-                ? `${session.wrongCount} missed \u00b7 ${correctedCount} edited`
-                : `${session.wrongCount} missed`
-              : `${correctedCount} corrected`}
+            {nearMissSub}
           </span>
         </div>
       </section>
@@ -331,12 +360,15 @@ export function SessionReport({
         <QuestionTable
           attempts={attempts}
           historicalAttempts={historicalAttempts}
+          hesitations={hesitations}
+          onReplayNearMisses={onReplayNearMisses}
           onSelectAttempt={(a) => setSelectedId(a.id)}
         />
       </section>
 
       <MethodsDrawer
         attempt={selectedAttempt}
+        hesitation={selectedAttempt ? hesitations.get(selectedAttempt.id) ?? null : null}
         starredMethods={starredMethods}
         onToggleStar={onToggleStar}
         onClose={() => setSelectedId(null)}

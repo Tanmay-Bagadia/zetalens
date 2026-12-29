@@ -216,6 +216,16 @@ export interface SessionRecord {
   readonly fatigueSplits: readonly FatigueBucket[];
 }
 
+export type HesitationReason = 'wrong_try' | 'backspaced' | 'slow_start' | 'stalled';
+
+export interface HesitationInfo {
+  readonly isHesitation: boolean;
+  readonly reasons: readonly HesitationReason[];
+  readonly primaryReason: HesitationReason | null;
+  readonly label: string | null;
+  readonly thinkBaselineMs: number | null;
+}
+
 export interface PatternSummary {
   readonly tag: PatternTag;
   readonly label: string;
@@ -226,6 +236,7 @@ export interface PatternSummary {
   readonly parMs: number | null;
   readonly mistakeRate: number;
   readonly stallRate: number;
+  readonly hesitationRate: number;
   readonly expectedFreqPer120s: number;
   readonly secondsLostPer120s: number;
   readonly banditScore: number;
