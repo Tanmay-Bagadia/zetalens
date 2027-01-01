@@ -1,5 +1,6 @@
 import { classifySessionHesitations, computePatternParMs, median } from './analytics';
 import { PATTERN_LABELS } from './classifier';
+import { MIN_SAMPLES_FOR_STATS } from './config';
 import {
   DEFAULT_CLASSIC_BOUNDS,
   type AttemptRecord,
@@ -597,7 +598,12 @@ export function buildSessionDiagnosis(
   let recoverableMs = 0;
   for (const a of attempts) {
     const par = computePatternParMs(parPool, a.primaryTag) ?? (session.medianTotalMs > 0 ? session.medianTotalMs : null);
-    const excess = par !== null ? Math.max(0, a.totalMs - par) : 0;
+    const excess =
+      !a.correct || a.timedOut
+        ? Math.max(0, a.totalMs)
+        : par !== null
+          ? Math.max(0, a.totalMs - par)
+          : 0;
     if (hesitations.get(a.id)?.isHesitation) {
       recoverableMs += excess;
     }
@@ -746,15 +752,29 @@ export function computeReadinessOverview(
   });
 
   const takeaways: string[] = [];
-  const top = [...topWeaknesses].sort((a, b) => b.secondsLostPer120s - a.secondsLostPer120s)[0];
+  const leakDetail = (item: PatternSummary): string => {
+    if (item.medianMs <= 0) return 'unsolved / timed out';
+    return item.parMs !== null
+      ? `${formatSpeed(item.medianMs)} vs ${formatSpeed(item.parMs)} target`
+      : `${formatSpeed(item.medianMs)} avg`;
+  };
+  const top = [...topWeaknesses]
+    .filter((w) => w.count >= MIN_SAMPLES_FOR_STATS)
+    .sort((a, b) => b.secondsLostPer120s - a.secondsLostPer120s)[0];
   if (top && top.secondsLostPer120s >= 0.4) {
-    const vsLabel =
-      top.parMs !== null
-        ? `${formatSpeed(top.medianMs)} vs ${formatSpeed(top.parMs)} target`
-        : `${formatSpeed(top.medianMs)} avg`;
     takeaways.push(
-      `Your biggest leak is ${top.label} \u2014 it costs ~${top.secondsLostPer120s.toFixed(1)}s per 2-minute game (${vsLabel}).`,
+      `Your biggest leak is ${top.label} \u2014 it costs ~${top.secondsLostPer120s.toFixed(1)}s per 2-minute game (${leakDetail(top)}, ${top.count} attempts).`,
     );
+  } else {
+    const earlyTop = [...topWeaknesses]
+      .filter((w) => w.count > 0 && w.count < MIN_SAMPLES_FOR_STATS)
+      .sort((a, b) => b.secondsLostPer120s - a.secondsLostPer120s)[0];
+    if (earlyTop && earlyTop.secondsLostPer120s >= 0.4) {
+      const noun = earlyTop.count === 1 ? 'attempt' : 'attempts';
+      takeaways.push(
+        `Early signal (${earlyTop.count} ${noun}): ${earlyTop.label} is costing ~${earlyTop.secondsLostPer120s.toFixed(1)}s per 2-minute game (${leakDetail(earlyTop)}). Play a few more runs to confirm.`,
+      );
+    }
   }
 
   const solved = attempts.filter((a) => a.correct && !a.timedOut).slice(-120);

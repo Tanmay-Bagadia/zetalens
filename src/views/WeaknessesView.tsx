@@ -23,6 +23,7 @@ import {
   DEFAULT_BANDIT_ARMS,
   QUANT_DRILL_PATTERNS,
 } from '../engine/classifier';
+import { MIN_SAMPLES_FOR_STATS } from '../engine/config';
 import type { AttemptRecord, BanditPolicy, GameMode, PatternTag, SessionRecord } from '../engine/types';
 import { Heatmap } from '../components/Heatmap';
 import { ChevronIcon, DownloadIcon } from '../components/Icons';
@@ -126,19 +127,23 @@ export function WeaknessesView({
     [summaries],
   );
 
+  const practicedSummaries = useMemo(
+    () => summaries.filter((s) => s.count > 0),
+    [summaries],
+  );
+
   const activeSummaries = useMemo(() => {
-    const practiced = summaries.filter((s) => s.count > 0);
-    const top = practiced.slice(0, 12);
+    const top = practicedSummaries.slice(0, 12);
     const topTags = new Set(top.map((s) => s.tag));
     const extraDue = dueSummaries.filter((s) => !topTags.has(s.tag));
     return [...top, ...extraDue];
-  }, [summaries, dueSummaries]);
+  }, [practicedSummaries, dueSummaries]);
 
   const maxShare = Math.max(1, ...activeSummaries.map((s) => s.banditShare));
 
   const readiness = useMemo(
-    () => computeReadinessOverview(sessions, attempts, activeSummaries),
-    [sessions, attempts, activeSummaries],
+    () => computeReadinessOverview(sessions, attempts, practicedSummaries),
+    [sessions, attempts, practicedSummaries],
   );
 
   const heatmap = useMemo(() => {
@@ -375,6 +380,7 @@ export function WeaknessesView({
                     <thead>
                       <tr>
                         <th>Pattern</th>
+                        <th className="num">Attempts</th>
                         {advancedOpen && <th className="num">Window</th>}
                         <th className="num">Avg speed</th>
                         <th className="num" title="Your 25th-percentile clean solve speed">
@@ -404,6 +410,14 @@ export function WeaknessesView({
                         <tr key={row.tag}>
                           <td>
                             {row.label}
+                            {row.count < MIN_SAMPLES_FOR_STATS && (
+                              <span
+                                className="early-badge mono"
+                                title={`Fewer than ${MIN_SAMPLES_FOR_STATS} attempts — early signal only`}
+                              >
+                                Early signal
+                              </span>
+                            )}
                             {row.retentionDue && row.daysSinceLast !== null && (
                               <span
                                 className="due-badge mono"
@@ -413,10 +427,25 @@ export function WeaknessesView({
                               </span>
                             )}
                           </td>
+                          <td
+                            className="num muted"
+                            title={
+                              row.count > row.windowCount
+                                ? `${row.windowCount} in recent window`
+                                : undefined
+                            }
+                          >
+                            {row.count}
+                          </td>
                           {advancedOpen && (
                             <td className="num muted">{row.windowCount}/{row.count}</td>
                           )}
-                          <td className="num" title={`${row.medianMs}ms`}>{formatSpeed(row.medianMs)}</td>
+                          <td
+                            className="num"
+                            title={row.medianMs > 0 ? `${row.medianMs}ms` : 'No solved attempts yet'}
+                          >
+                            {formatSpeed(row.medianMs)}
+                          </td>
                           <td
                             className="num muted"
                             title={

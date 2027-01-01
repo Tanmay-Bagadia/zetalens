@@ -98,6 +98,7 @@ export function computeBanditArms(
         ? computeThinkBaselineMs(attempts, { primaryTag: tag, op: getPatternOp(tag) })
         : null;
     const solved = windowAttempts.filter((a) => a.correct && !a.timedOut);
+    const unsolved = windowAttempts.filter((a) => !a.correct || a.timedOut);
     const medMs = solved.length > 0 ? Math.round(median(solved.map((a) => a.totalMs))) : 0;
     const mistakeCount = windowAttempts.filter(
       (a) => !a.correct || a.timedOut || a.wrongAttempts.length > 0,
@@ -113,15 +114,28 @@ export function computeBanditArms(
     const expectedFreqPer120s =
       allForTag.length > 0 ? Number((allForTag.length / effective120sGames).toFixed(2)) : 0;
 
-    const excessSecPerQ =
+    const solvedExcessSecPerQ =
       parMs !== null && solved.length > 0 ? Math.max(0, (medMs - parMs) / 1000) : 0;
-    const secondsLostPer120s = Number((expectedFreqPer120s * excessSecPerQ).toFixed(2));
+    const unsolvedLostSec = unsolved.reduce(
+      (acc, a) => acc + Math.max(0, a.totalMs) / 1000,
+      0,
+    );
+    const avgLostSecPerQ =
+      windowAttempts.length > 0
+        ? (solved.length * solvedExcessSecPerQ + unsolvedLostSec) / windowAttempts.length
+        : 0;
+    const secondsLostPer120s = Number((expectedFreqPer120s * avgLostSecPerQ).toFixed(2));
 
-    // Per-attempt reward: excess seconds above personal par + mistake/stall/hesitation penalty
+    // Per-attempt reward: excess seconds above personal par (full time if unsolved/timed out) + penalties
     const rewards = windowAttempts.map((a) => {
       const h = classifyHesitation(a, thinkBaselineMs);
       if (h.isHesitation) hesitationCount += 1;
-      const excess = parMs !== null ? Math.max(0, (a.totalMs - parMs) / 1000) : 0;
+      const excess =
+        !a.correct || a.timedOut
+          ? Math.max(0, a.totalMs / 1000)
+          : parMs !== null
+            ? Math.max(0, (a.totalMs - parMs) / 1000)
+            : 0;
       const errPen =
         !a.correct || a.timedOut || a.wrongAttempts.length > 0 ? MISTAKE_PENALTY_SEC : 0;
       const stallPen = a.stalled ? STALL_PENALTY_SEC : 0;

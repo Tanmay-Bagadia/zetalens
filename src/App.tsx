@@ -127,6 +127,7 @@ export function App() {
         questionLimit: mode === 'quant_80_in_8' ? 80 : null,
         durationMs: mode === 'quant_80_in_8' ? 480_000 : 120_000,
         drillStyle: 'timed',
+        ...(mode === 'classic' ? { classicBounds: DEFAULT_CLASSIC_BOUNDS } : {}),
       };
       setConfig(next);
       controller.syncConfig(next);

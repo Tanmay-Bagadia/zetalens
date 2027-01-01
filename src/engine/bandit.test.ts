@@ -310,4 +310,44 @@ describe('analytics and non-stationary bandit', () => {
     // Expected meanReward = excess (0) + errPen (1.2), no extra +0.35
     expect(errArm.meanReward).toBeCloseTo(1.2, 2);
   });
+
+  it('counts time spent on unsolved and timed-out attempts in secondsLostPer120s and ranking', () => {
+    const solvedBase = Array.from({ length: 5 }, (_, i) =>
+      makeAttempt(i, 'mul:x3', 1000 + i * 100, 1000 + i * 100, false),
+    );
+    const slowerSolved = makeAttempt(5, 'mul:x4', 2500, 2000, false);
+    const timedOut: AttemptRecord = {
+      ...makeAttempt(6, 'mul:x6', 15_000, 3000, false),
+      correct: false,
+      timedOut: true,
+    };
+
+    const summaries = buildPatternSummaries(
+      [...solvedBase, slowerSolved, timedOut],
+      'ucb1',
+      1,
+      ['mul:x3', 'mul:x4', 'mul:x6'],
+      120_000,
+      4000,
+    );
+    const x6 = summaries.find((s) => s.tag === 'mul:x6')!;
+    const x4 = summaries.find((s) => s.tag === 'mul:x4')!;
+    expect(x6.medianMs).toBe(0);
+    expect(x6.secondsLostPer120s).toBeCloseTo(15, 1);
+    expect(x6.secondsLostPer120s).toBeGreaterThan(x4.secondsLostPer120s);
+    expect(summaries[0]!.tag).toBe('mul:x6');
+
+    // Mixed solved + timed-out attempts include unsolved time alongside solved excess
+    const mixedSolved = makeAttempt(7, 'mul:x6', 1100, 3500, false);
+    const mixedArm = computeBanditArms(
+      [...solvedBase, timedOut, mixedSolved],
+      ['mul:x6'],
+      1,
+      120_000,
+      4000,
+    )[0]!;
+    // 2 attempts over 120s => expectedFreqPer120s = 2; avgLostSecPerQ = (0 + 15) / 2 = 7.5 => 15.0s
+    expect(mixedArm.secondsLostPer120s).toBeCloseTo(15, 1);
+    expect(mixedArm.meanReward).toBeGreaterThan(7);
+  });
 });

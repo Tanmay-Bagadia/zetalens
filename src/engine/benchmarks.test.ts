@@ -340,4 +340,47 @@ describe('benchmarks and plain-English diagnostics', () => {
     const overview = computeReadinessOverview([session], [], [weakPattern]);
     expect(overview.takeaways.some((t) => t.includes('near-misses 40%'))).toBe(true);
   });
+
+  it('labels low-sample leaks as early signals and prefers patterns with >= 5 attempts', () => {
+    const session = makeSession({ mode: 'classic', medianTotalMs: 1500, correctCount: 10 });
+    const earlyUnsolved: PatternSummary = {
+      tag: 'mul:x6',
+      label: 'Multiplication ×6',
+      op: 'mul',
+      count: 1,
+      windowCount: 1,
+      medianMs: 0,
+      parMs: null,
+      mistakeRate: 1,
+      stallRate: 0,
+      hesitationRate: 0,
+      expectedFreqPer120s: 1,
+      secondsLostPer120s: 15,
+      banditScore: 5,
+      banditShare: 50,
+      lastPracticedAt: 1000,
+      daysSinceLast: 0,
+      retrievability: 1,
+      retentionDue: false,
+    };
+
+    const earlyOnly = computeReadinessOverview([session], [], [earlyUnsolved]);
+    expect(earlyOnly.takeaways[0]).toContain('Early signal (1 attempt): Multiplication ×6');
+    expect(earlyOnly.takeaways[0]).toContain('unsolved / timed out');
+
+    const established: PatternSummary = {
+      ...earlyUnsolved,
+      tag: 'div:by3',
+      label: 'Division ÷3',
+      op: 'div',
+      count: 6,
+      windowCount: 6,
+      medianMs: 3200,
+      parMs: 1800,
+      secondsLostPer120s: 4.2,
+    };
+    const both = computeReadinessOverview([session], [], [earlyUnsolved, established]);
+    expect(both.takeaways[0]).toContain('Your biggest leak is Division ÷3');
+    expect(both.takeaways[0]).toContain('6 attempts');
+  });
 });

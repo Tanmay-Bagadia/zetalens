@@ -1,4 +1,5 @@
-import type { ClassicBounds, Operation } from '../engine/types';
+import { isDefaultClassicBounds } from '../engine/benchmarks';
+import { DEFAULT_CLASSIC_BOUNDS, type ClassicBounds, type Operation } from '../engine/types';
 
 interface CustomRangesPanelProps {
   bounds: ClassicBounds;
@@ -158,20 +159,31 @@ export function CustomRangesPanel({ bounds, onChange }: CustomRangesPanelProps) 
 
       <div className="range-group" style={{ gridColumn: '1 / -1' }}>
         <span className="range-label">Operations</span>
-        <div className="toolbar-inline">
-          {OP_LABELS.map((item) => {
-            const active = bounds.ops.includes(item.id);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`pill ${active ? 'pill--active' : ''}`}
-                onClick={() => toggleOp(item.id)}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+        <div className="toolbar-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
+          <div className="toolbar-inline">
+            {OP_LABELS.map((item) => {
+              const active = bounds.ops.includes(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`pill ${active ? 'pill--active' : ''}`}
+                  onClick={() => toggleOp(item.id)}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+          {!isDefaultClassicBounds(bounds) && (
+            <button
+              type="button"
+              className="btn btn-sm btn--ghost"
+              onClick={() => onChange(DEFAULT_CLASSIC_BOUNDS)}
+            >
+              Reset defaults
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isDefaultClassicBounds } from '../engine/benchmarks';
 import { PATTERN_LABELS, DRILLABLE_PATTERNS } from '../engine/classifier';
 import { getMethodsForQuestion } from '../engine/methods/registry';
 import { isTerminatingDecimal } from '../engine/rational';
 import type { SessionState } from '../engine/sessionFsm';
-import type {
-  AttemptRecord,
-  BanditPolicy,
-  ClassicBounds,
-  DrillStyle,
-  GameMode,
-  PatternTag,
-  SessionConfig,
-  SessionRecord,
+import {
+  DEFAULT_CLASSIC_BOUNDS,
+  type AttemptRecord,
+  type BanditPolicy,
+  type ClassicBounds,
+  type DrillStyle,
+  type GameMode,
+  type PatternTag,
+  type SessionConfig,
+  type SessionRecord,
 } from '../engine/types';
 import { CustomRangesPanel } from '../components/CustomRangesPanel';
 import { ChevronIcon } from '../components/Icons';
@@ -76,7 +78,7 @@ export function PlayView({
 }: PlayViewProps) {
   const [rangesOpen, setRangesOpen] = useState(false);
   const [showHint, setShowHint] = useState(false);
-  const [confirmExit, setConfirmExit] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<null | 'exit' | 'restart'>(null);
   const [isCoarsePointer, setIsCoarsePointer] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(pointer: coarse)').matches : false,
   );
@@ -96,6 +98,8 @@ export function PlayView({
   const isReady =
     sessionState.status === 'IDLE' || (sessionState.status === 'FINISHED' && sessionState.aborted);
   const is80 = config.mode === 'quant_80_in_8';
+  const hasCustomBounds =
+    config.mode === 'classic' && !isDefaultClassicBounds(config.classicBounds);
   const isDeliberate =
     (config.mode === 'adaptive_bandit' || config.mode === 'pattern_drill') &&
     config.drillStyle === 'deliberate';
@@ -134,25 +138,40 @@ export function PlayView({
   }, []);
 
   const requestAbort = useCallback(() => {
-    if (sessionState.attempts.length >= 5 && !confirmExit) {
-      setConfirmExit(true);
+    if (sessionState.attempts.length >= 5 && pendingConfirm !== 'exit') {
+      setPendingConfirm('exit');
       clearConfirmTimer();
       confirmTimerRef.current = window.setTimeout(() => {
-        setConfirmExit(false);
+        setPendingConfirm(null);
         confirmTimerRef.current = null;
       }, 3000);
       return;
     }
     clearConfirmTimer();
-    setConfirmExit(false);
+    setPendingConfirm(null);
     onAbort();
     window.setTimeout(() => startBtnRef.current?.focus(), 0);
-  }, [sessionState.attempts.length, confirmExit, clearConfirmTimer, onAbort]);
+  }, [sessionState.attempts.length, pendingConfirm, clearConfirmTimer, onAbort]);
 
-  // Reset hint, confirmExit, and DOM input cleanly whenever question changes (stops transition bleed)
+  const requestRestart = useCallback(() => {
+    if (sessionState.attempts.length >= 1 && pendingConfirm !== 'restart') {
+      setPendingConfirm('restart');
+      clearConfirmTimer();
+      confirmTimerRef.current = window.setTimeout(() => {
+        setPendingConfirm(null);
+        confirmTimerRef.current = null;
+      }, 3000);
+      return;
+    }
+    clearConfirmTimer();
+    setPendingConfirm(null);
+    onStart();
+  }, [sessionState.attempts.length, pendingConfirm, clearConfirmTimer, onStart]);
+
+  // Reset hint, pendingConfirm, and DOM input cleanly whenever question changes (stops transition bleed)
   useEffect(() => {
     setShowHint(false);
-    setConfirmExit(false);
+    setPendingConfirm(null);
     clearConfirmTimer();
     activeQIdRef.current = currentQuestion?.id ?? null;
     if (inputRef.current && inputRef.current.value !== '') {
@@ -183,7 +202,7 @@ export function PlayView({
       if (e.altKey && (e.key === 'r' || e.key === 'R')) {
         e.preventDefault();
         if (isRunning) {
-          onStart();
+          requestRestart();
         } else {
           onReset();
         }
@@ -207,7 +226,7 @@ export function PlayView({
         // Tab quick-restart ONLY while RUNNING with answer input (or choice view) active
         if (e.key === 'Tab' && (target === inputRef.current || (is80 && config.choiceMode))) {
           e.preventDefault();
-          onStart();
+          requestRestart();
           return;
         }
         if (
@@ -247,6 +266,7 @@ export function PlayView({
     onStart,
     onReset,
     requestAbort,
+    requestRestart,
     onSubmit,
     onMarkHintUsed,
   ]);
@@ -392,13 +412,13 @@ export function PlayView({
           {config.mode === 'classic' && (
             <button
               type="button"
-              className="pill"
+              className={`pill ${hasCustomBounds ? 'pill--warn' : ''}`}
               onClick={() => setRangesOpen((v) => !v)}
               aria-expanded={rangesOpen}
               tabIndex={isRunning ? -1 : 0}
               style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
             >
-              <span>Ranges</span>
+              <span>{hasCustomBounds ? 'Custom ranges on' : 'Ranges'}</span>
               <ChevronIcon open={rangesOpen} />
             </button>
           )}
@@ -563,6 +583,23 @@ export function PlayView({
                     : 'Quant Sprint 120s: 28+ Interview Ready · 38+ Strong · 48+ Elite'}
               </div>
             )}
+            {hasCustomBounds && (
+              <div className="custom-ranges-notice" role="status">
+                <span>
+                  Custom ranges on — runs won&apos;t count toward Classic 120s readiness.
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn--ghost"
+                  onClick={() => {
+                    onSaveBounds(DEFAULT_CLASSIC_BOUNDS);
+                    onConfigChange({ ...config, classicBounds: DEFAULT_CLASSIC_BOUNDS });
+                  }}
+                >
+                  Reset to default
+                </button>
+              </div>
+            )}
             <button
               ref={startBtnRef}
               type="button"
@@ -615,35 +652,47 @@ export function PlayView({
               <div className="hud-mobile-actions">
                 <button
                   type="button"
-                  className="btn btn-sm btn--ghost"
+                  className={`btn btn-sm ${pendingConfirm === 'restart' ? 'btn--danger' : 'btn--ghost'}`}
                   tabIndex={-1}
-                  onClick={() => onStart()}
+                  onClick={requestRestart}
                 >
-                  Restart
+                  {pendingConfirm === 'restart' ? 'Confirm' : 'Restart'}
                 </button>
                 <button
                   type="button"
-                  className={`btn btn-sm ${confirmExit ? 'btn--danger' : 'btn--ghost'}`}
+                  className={`btn btn-sm ${pendingConfirm === 'exit' ? 'btn--danger' : 'btn--ghost'}`}
                   tabIndex={-1}
                   onClick={requestAbort}
                 >
-                  {confirmExit ? 'Confirm' : 'Exit'}
+                  {pendingConfirm === 'exit' ? 'Confirm' : 'Exit'}
                 </button>
               </div>
             </div>
 
-            {confirmExit && (
+            {pendingConfirm && (
               <div className="exit-confirm-bar" role="status">
                 <span>
-                  Discard this run ({sessionState.attempts.length} answered)? Press{' '}
-                  <span className="keycap">Esc</span> again to exit.
+                  {pendingConfirm === 'restart' ? (
+                    <>
+                      Restart and discard this run ({sessionState.attempts.length} answered)? Press{' '}
+                      <span className="keycap">Tab</span> again to restart.
+                    </>
+                  ) : (
+                    <>
+                      Discard this run ({sessionState.attempts.length} answered)? Press{' '}
+                      <span className="keycap">Esc</span> again to exit.
+                    </>
+                  )}
                 </span>
                 <button
                   type="button"
                   className="btn btn-sm btn--ghost"
                   onClick={() => {
                     clearConfirmTimer();
-                    setConfirmExit(false);
+                    setPendingConfirm(null);
+                    if (!(is80 && config.choiceMode) && !suppressOsKeyboard) {
+                      inputRef.current?.focus();
+                    }
                   }}
                 >
                   Keep going
@@ -825,19 +874,19 @@ export function PlayView({
         <div className="focus-footer-hint">
           <button
             type="button"
-            className="focus-footer-btn"
+            className={`focus-footer-btn ${pendingConfirm === 'restart' ? 'bad-text' : ''}`}
             tabIndex={-1}
-            onClick={() => onStart()}
+            onClick={requestRestart}
           >
-            <span className="keycap">Tab</span> restart
+            <span className="keycap">Tab</span> {pendingConfirm === 'restart' ? 'confirm restart' : 'restart'}
           </button>
           <button
             type="button"
-            className={`focus-footer-btn ${confirmExit ? 'bad-text' : ''}`}
+            className={`focus-footer-btn ${pendingConfirm === 'exit' ? 'bad-text' : ''}`}
             tabIndex={-1}
             onClick={requestAbort}
           >
-            <span className="keycap">Esc</span> {confirmExit ? 'confirm exit' : 'exit'}
+            <span className="keycap">Esc</span> {pendingConfirm === 'exit' ? 'confirm exit' : 'exit'}
           </button>
         </div>
       )}
